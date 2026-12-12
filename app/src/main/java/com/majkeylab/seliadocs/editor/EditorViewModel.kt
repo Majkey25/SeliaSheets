@@ -335,7 +335,8 @@ internal class EditorViewModel(
     private var pdfSelectionJob: Job? = null
     private var pdfSelectionEpoch = 0L
     private val pdfImporter = PdfImporter(application.contentResolver, assets, repository, pdfSandbox)
-    private val wordTextImporter = WordTextImporter(application.contentResolver, application.cacheDir, repository)
+    private val wordCacheDir = application.cacheDir
+    private val wordTextImporter = WordTextImporter(application.contentResolver, wordCacheDir, repository)
     private val powerPointImporter = PowerPointImporter(application, pdfImporter)
     private val plainTextImporter = PlainTextImporter(application.contentResolver, repository)
     private var presentationImportJob: Job? = null
@@ -1547,16 +1548,34 @@ internal class EditorViewModel(
     }
 
     fun exportWordText(uri: Uri, onComplete: (Boolean) -> Unit = {}) {
+        clearRecognition()
         val application = getApplication<Application>()
-        controls.value = controls.value.copy(wordDocumentMessage = null)
-        mutate(onComplete = { succeeded ->
+        fun complete(succeeded: Boolean) {
             controls.value = controls.value.copy(wordDocumentMessage = application.getString(
                 if (succeeded) R.string.word_export_complete else R.string.word_export_failed,
             ))
             onComplete(succeeded)
-        }) {
-            withContext(Dispatchers.IO) {
-                WordTextExporter.export(repository.loadNotebook(notebookId), application.cacheDir, application.contentResolver, uri)
+        }
+        if (!mutationAllowed()) {
+            complete(false)
+            return
+        }
+        // A later edit can fail while the destination is still being written.
+        controls.value = controls.value.copy(wordDocumentMessage = null, failed = false)
+        viewModelScope.launch {
+            var succeeded = false
+            try {
+                WordTextExporter.export(wordCacheDir, application.contentResolver, uri) {
+                    check(mutationAllowed()) { "Library is unavailable for export" }
+                    repository.loadNotebookText(notebookId)
+                }
+                succeeded = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                controls.value = controls.value.copy(failed = true)
+            } finally {
+                complete(succeeded)
             }
         }
     }

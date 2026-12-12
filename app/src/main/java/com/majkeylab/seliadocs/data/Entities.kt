@@ -194,6 +194,8 @@ internal data class TextMarkEntity(
     val value: String?,
 )
 
+internal data class PageTextPart(val pageIndex: Int, val text: String?)
+
 internal data class PageTextMatch(
     val pageId: String,
     val pageIndex: Int,

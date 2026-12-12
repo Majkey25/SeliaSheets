@@ -12,6 +12,7 @@ import com.majkeylab.seliadocs.data.ElementDraft
 import com.majkeylab.seliadocs.data.ElementKind
 import com.majkeylab.seliadocs.data.PageMode
 import com.majkeylab.seliadocs.data.PageOrientation
+import com.majkeylab.seliadocs.data.PageTextPart
 import com.majkeylab.seliadocs.data.PaperTemplate
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
@@ -71,12 +72,19 @@ class WordTextFlowTest {
         assertEquals(paragraphs.joinToString("\n"), repository.getBlocks(pageId).single().text)
         val edited = "Edited 🌍\n\tStill here"
         repository.updatePageText(pageId, edited)
-        repository.addElement(pageId, ElementDraft(ElementKind.TEXT, 48f, 120f, 200f, 60f, text = "Text box"))
-        repository.addElement(pageId, ElementDraft(ElementKind.IMAGE, 48f, 200f, 100f, 100f, assetId = "image.png"))
+        val box = ElementDraft(ElementKind.TEXT, 48f, 120f, 200f, 60f, text = "Bottom")
+        repository.addElement(pageId, box)
+        repository.addElement(pageId, box.copy(x = 260f, y = 50f, text = "Right"))
+        repository.addElement(pageId, box.copy(y = 50f, text = "Left"))
+        repository.addElement(pageId, box.copy(y = 50f, text = "On top"))
+        repository.addElement(pageId, ElementDraft(ElementKind.IMAGE, 48f, 200f, 100f, 100f, text = "OCR", assetId = "image.png"))
+        repository.updatePageText(repository.getPages(createNotebook()).single().id, "Other notebook")
         val destination = File(directory, "edited.docx")
-        WordTextExporter.export(repository.loadNotebook(book), directory, application.contentResolver, Uri.fromFile(destination))
+        WordTextExporter.export(directory, application.contentResolver, Uri.fromFile(destination)) {
+            repository.loadNotebookText(book)
+        }
 
-        assertEquals(listOf("", "\u000C$edited\nText box"), WordTextCodec.read(destination).paragraphs)
+        assertEquals(listOf("", "\u000C$edited\nLeft\nOn top\nRight\nBottom"), WordTextCodec.read(destination).paragraphs)
         assertArrayEquals(originalBytes, original.readBytes())
         assertEquals(emptyList<String>(), repository.getPdfSources(book).map { it.assetId })
         assertEquals(listOf("image.png"), repository.getReferencedAssetIds().toList())
@@ -108,7 +116,9 @@ class WordTextFlowTest {
         val book = createNotebook()
         repository.importWordText(book, listOf("First\u000C", "Second"), 595, 842)
         val destination = File(directory, "breaks.docx")
-        destination.outputStream().use { WordTextExporter.write(repository.loadNotebook(book), it) }
+        WordTextExporter.export(directory, application.contentResolver, Uri.fromFile(destination)) {
+            repository.loadNotebookText(book)
+        }
         assertEquals(listOf("", "\u000CFirst\u000C", "Second"), WordTextCodec.read(destination).paragraphs)
     }
 
@@ -228,16 +238,23 @@ class WordTextFlowTest {
     @Test
     fun exportFailureBeforeOpeningDestinationDoesNotOverwriteIt() = runBlocking {
         val book = createNotebook()
-        val page = repository.getPages(book).single()
-        repository.updatePageText(page.id, "text")
-        val content = repository.loadNotebook(book)
-        val oversized = content.copy(blocks = content.blocks.map { it.copy(text = "x".repeat(1_000_001)) })
+        repository.deleteNotebook(book)
         val destination = File(directory, "destination.docx").apply { writeText("existing") }
 
-        assertTrue(runCatching {
-            WordTextExporter.export(oversized, directory, application.contentResolver, Uri.fromFile(destination))
-        }.isFailure)
+        val missing = runCatching {
+            WordTextExporter.export(directory, application.contentResolver, Uri.fromFile(destination)) {
+                repository.loadNotebookText(book)
+            }
+        }.exceptionOrNull()
+        assertTrue(missing is IllegalArgumentException)
+        assertEquals("existing", destination.readText())
 
+        val oversized = runCatching {
+            WordTextExporter.export(directory, application.contentResolver, Uri.fromFile(destination)) {
+                listOf(PageTextPart(0, "x".repeat(1_000_001)))
+            }
+        }.exceptionOrNull()
+        assertTrue(oversized is IOException)
         assertEquals("existing", destination.readText())
         assertNoTemporaryFiles()
     }

@@ -112,7 +112,7 @@ internal fun LibraryScreen(
         DeleteNotebookDialog(
             onDismiss = { deleteTarget = null },
             onDelete = {
-                viewModel.deleteNotebook(notebook.id)
+                viewModel.deleteNotebook(notebook)
                 deleteTarget = null
             },
         )

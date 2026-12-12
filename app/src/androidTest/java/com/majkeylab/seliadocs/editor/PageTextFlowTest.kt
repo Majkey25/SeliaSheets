@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
@@ -105,6 +106,15 @@ class PageTextFlowTest {
         assertEquals("AB", compose.onNodeWithTag("page-text").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         compose.onNodeWithTag("page-text").performTextInput("C")
         assertEquals("ABC", compose.onNodeWithTag("page-text").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        compose.waitUntil(3_000) { saved.get()?.second == "ABC" }
+
+        // Revert to the last observed value before the preceding save reaches the field.
+        compose.onNodeWithTag("page-text").performTextReplacement("AB")
+        compose.runOnIdle { blocks = listOf(blocks.single().copy(text = "ABC")) }
+        compose.waitForIdle()
+
+        assertEquals("AB", compose.onNodeWithTag("page-text").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        compose.waitUntil(3_000) { saved.get() == "page" to "AB" }
     }
 
     @Test

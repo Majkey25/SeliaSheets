@@ -10,11 +10,14 @@ import com.majkeylab.seliadocs.data.NotebookEntity
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class LibraryUiState(
     val query: String = "",
@@ -92,17 +95,22 @@ internal class LibraryViewModel(
         repository.renameNotebook(id, title)
     }
 
-    fun deleteNotebook(id: String) = mutate {
-        val content = repository.loadNotebook(id)
-        val assetIds =
-            (content.elements.mapNotNull { it.assetId } + content.pdfSources.map { it.assetId }).distinct()
-        repository.deleteNotebook(id)
-        assets.deleteUnreferenced(repository.getReferencedAssetIds(), assetIds)
+    fun deleteNotebook(displayed: NotebookEntity) = mutate {
+        val assetIds = repository.deleteTrashedNotebook(displayed)
+        if (assetIds.isNotEmpty()) assets.deleteUnreferenced(repository.getReferencedAssetIds(), assetIds)
     }
 
     private fun mutate(block: suspend () -> Unit) {
         viewModelScope.launch {
-            failed.value = runCatching { LibraryMutationGate.withLock { block() } }.isFailure
+            try {
+                // Queue commands in tap order, then do file scans and cleanup off the UI thread.
+                LibraryMutationGate.withLock { withContext(Dispatchers.IO) { block() } }
+                failed.value = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed.value = true
+            }
         }
     }
 }

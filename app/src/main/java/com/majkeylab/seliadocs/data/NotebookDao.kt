@@ -56,6 +56,17 @@ internal interface NotebookDao {
     @Delete
     suspend fun deleteNotebook(notebook: NotebookEntity)
 
+    @Query(
+        """
+        SELECT elements.assetId FROM elements
+        JOIN pages ON pages.id = elements.pageId
+        WHERE pages.notebookId = :notebookId AND elements.assetId IS NOT NULL
+        UNION
+        SELECT assetId FROM pdf_sources WHERE notebookId = :notebookId
+        """,
+    )
+    suspend fun getNotebookAssetIds(notebookId: String): List<String>
+
     @Insert
     suspend fun insertPage(page: PageEntity)
 

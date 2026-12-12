@@ -113,6 +113,27 @@ internal interface PageDao {
     @Query("SELECT * FROM blocks WHERE pageId = :pageId ORDER BY orderIndex")
     fun observeBlocks(pageId: String): Flow<List<BlockEntity>>
 
+    // Keep a row for every page, even when it contains only ink or a PDF background.
+    @Transaction
+    @Query(
+        """
+        SELECT pageIndex, text FROM (
+            SELECT pages.pageIndex, blocks.text, 0 AS sourceOrder, blocks.orderIndex,
+                NULL AS y, NULL AS x, NULL AS zIndex
+            FROM pages
+            LEFT JOIN blocks ON blocks.pageId = pages.id
+            WHERE pages.notebookId = :notebookId
+            UNION ALL
+            SELECT pages.pageIndex, elements.text, 1, NULL, elements.y, elements.x, elements.zIndex
+            FROM pages
+            INNER JOIN elements ON elements.pageId = pages.id
+            WHERE pages.notebookId = :notebookId AND elements.kind = 'TEXT'
+        )
+        ORDER BY pageIndex, sourceOrder, orderIndex, y, x, zIndex
+        """,
+    )
+    suspend fun getNotebookText(notebookId: String): List<PageTextPart>
+
     @Query(
         """
         WITH matches AS (

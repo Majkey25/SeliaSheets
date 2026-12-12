@@ -3,36 +3,42 @@ package com.majkeylab.seliadocs.documents
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
-import com.majkeylab.seliadocs.data.ElementKind
-import com.majkeylab.seliadocs.data.NotebookContent
+import com.majkeylab.seliadocs.data.LibraryMutationGate
+import com.majkeylab.seliadocs.data.PageTextPart
 import java.io.File
 import java.io.IOException
-import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal object WordTextExporter {
-    fun write(content: NotebookContent, output: OutputStream) {
-        val blocks = content.blocks.groupBy { it.pageId }
-        val elements = content.elements.filter { it.kind == ElementKind.TEXT.name }.groupBy { it.pageId }
-        val pageTexts = content.pages.sortedBy { it.pageIndex }.map { page ->
-            (blocks[page.id].orEmpty().sortedBy { it.orderIndex }.map { it.text } +
-                elements[page.id].orEmpty().sortedWith(compareBy({ it.y }, { it.x }, { it.zIndex })).map { it.text.orEmpty() })
-                .joinToString("\n")
-        }
+internal suspend fun withWordExportSnapshot(
+    loadText: suspend () -> List<PageTextPart>,
+    export: suspend (List<String>) -> Unit,
+) {
+    val parts = LibraryMutationGate.withLock(loadText)
+    withContext(Dispatchers.IO) {
+        val pageTexts = parts.groupBy(PageTextPart::pageIndex, PageTextPart::text).values
+            .map { it.filterNotNull().joinToString("\n") }
         val paragraphs = pageTexts.mapIndexed { index, text ->
             if (index == 0 || pageTexts[index - 1].endsWith('\u000C')) text else "\u000C$text"
         }
-        WordTextCodec.write(paragraphs, output)
+        currentCoroutineContext().ensureActive()
+        export(paragraphs)
     }
+}
 
-    suspend fun export(content: NotebookContent, cacheDir: File, resolver: ContentResolver, uri: Uri) = withContext(Dispatchers.IO) {
+internal object WordTextExporter {
+    suspend fun export(
+        cacheDir: File,
+        resolver: ContentResolver,
+        uri: Uri,
+        loadText: suspend () -> List<PageTextPart>,
+    ) = withWordExportSnapshot(loadText) { paragraphs ->
         val temporary = File.createTempFile("word-export-", ".docx", cacheDir)
         var destinationOpened = false
         try {
-            temporary.outputStream().use { write(content, it) }
+            temporary.outputStream().use { WordTextCodec.write(paragraphs, it) }
             currentCoroutineContext().ensureActive()
             val destination = resolver.openOutputStream(uri, "rwt") ?: throw IOException("Word destination unavailable")
             destinationOpened = true

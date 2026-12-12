@@ -2,6 +2,17 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.10.4] - 2026-12-12
+
+### Fixed
+
+* Keep a delayed autosave from bringing back page text you just deleted.
+* Check that the notebook in Trash still matches the one you selected before deleting it permanently.
+
+### Changed
+
+* Read only page text and text boxes for Word export, preserving page breaks and text order.
+
 ## [0.10.3] - 2026-10-31
 
 ### Fixed

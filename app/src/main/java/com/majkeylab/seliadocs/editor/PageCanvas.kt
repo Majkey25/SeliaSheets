@@ -647,6 +647,7 @@ private fun Paper(
                 if (contentReady) PageTextLayer(
                     page = page,
                     blocks = blocks,
+                    contentRevision = contentRevision,
                     active = tool == EditorTool.TYPE && pageTextFocusEnabled && isCurrentPage(),
                     scaleX = scaleX,
                     scaleY = scaleY,
@@ -964,10 +965,36 @@ private fun InlineTextPlacementLayer(
     }
 }
 
+internal class PageTextSync(private var storedText: String) {
+    private var submittedText: String? = null
+
+    fun refresh(text: String, draft: TextFieldValue): TextFieldValue? {
+        val clean = submittedText == null && draft.text == storedText
+        storedText = text
+        if (text == submittedText) submittedText = null
+        if (!clean || text == draft.text) return null
+        return TextFieldValue(
+            text = text,
+            selection = TextRange(
+                draft.selection.start.coerceAtMost(text.length),
+                draft.selection.end.coerceAtMost(text.length),
+            ),
+        )
+    }
+
+    fun saveIfChanged(text: String, save: (String) -> Unit) {
+        // A deletion can match the last Room snapshot while an older edit is still being written.
+        if (text == storedText && (submittedText == null || text == submittedText)) return
+        submittedText = text
+        save(text)
+    }
+}
+
 @Composable
 private fun PageTextLayer(
     page: PageEntity,
     blocks: List<BlockEntity>,
+    contentRevision: Long,
     active: Boolean,
     scaleX: Float,
     scaleY: Float,
@@ -978,16 +1005,15 @@ private fun PageTextLayer(
 ) {
     val storedText = blocks.singleOrNull()?.text.orEmpty()
     var draft by remember(page.id) { mutableStateOf(initialDraft ?: TextFieldValue(storedText)) }
-    var lastObservedStoredText by remember(page.id) { mutableStateOf(storedText) }
+    val sync = remember(page.id) { PageTextSync(storedText) }
     var pageFull by remember(page.id) { mutableStateOf(false) }
     val focusRequester = remember(page.id) { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var ownsFocus by remember(page.id) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val latestText by rememberUpdatedState(draft.text)
-    val latestStoredText by rememberUpdatedState(storedText)
     val latestCallback by rememberUpdatedState(onTextChanged)
+    fun saveDraft() = sync.saveIfChanged(draft.text) { latestCallback(page.id, it) }
     val description = stringResource(R.string.page_text_description, page.pageIndex + 1)
     val modifier =
         Modifier
@@ -1002,20 +1028,9 @@ private fun PageTextLayer(
             .semantics { contentDescription = description }
     val textStyle = pageTextStyle(scaleY, 26f)
 
-    LaunchedEffect(storedText) {
-        val previousStoredText = lastObservedStoredText
-        lastObservedStoredText = storedText
-        if (storedText == draft.text) return@LaunchedEffect
-        if (draft.text == previousStoredText) {
-            val updatedDraft =
-                TextFieldValue(
-                    text = storedText,
-                    selection =
-                        TextRange(
-                            draft.selection.start.coerceAtMost(storedText.length),
-                            draft.selection.end.coerceAtMost(storedText.length),
-                        ),
-                )
+    // Room can skip the intermediate text when an edit and its reversal commit together.
+    LaunchedEffect(storedText, contentRevision) {
+        sync.refresh(storedText, draft)?.let { updatedDraft ->
             // Edit locks must not reject a committed update to a locally clean field.
             onDraftChanged(page.id, updatedDraft)
             draft = updatedDraft
@@ -1040,32 +1055,26 @@ private fun PageTextLayer(
                 }
             }
         }
-        if (draft.text != storedText) onTextChanged(page.id, draft.text)
+        saveDraft()
     }
     LaunchedEffect(active, inputEnabled, page.id) {
         if (active && inputEnabled) {
             focusRequester.requestFocus()
             keyboard?.show()
         } else {
-            if (draft.text != storedText) {
-                onTextChanged(page.id, draft.text)
-            }
+            saveDraft()
             if (ownsFocus) focusManager.clearFocus()
         }
     }
     DisposableEffect(page.id, lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP && latestText != latestStoredText) {
-                    latestCallback(page.id, latestText)
-                }
+                if (event == Lifecycle.Event.ON_STOP) saveDraft()
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            if (latestText != latestStoredText) {
-                latestCallback(page.id, latestText)
-            }
+            saveDraft()
         }
     }
 

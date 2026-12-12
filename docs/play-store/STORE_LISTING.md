@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-More appearance choices and custom colors. Move pages from Contents. Restore your page and inline drafts after a restart. Fixes for zoom, stylus selection, image movement, highlighter visibility, typed arithmetic, and backups. Includes offline PowerPoint slides and editable text import. Unsupported Word equations now fail clearly instead of losing content. PDF export preserves image proportions.
+Fixed a problem where a delayed autosave could bring back text you just deleted. Word export now skips drawings and images when reading your notebook. Before permanently deleting a notebook, SeliaSheets checks that it still matches the one you selected in Trash.

@@ -669,7 +669,9 @@ internal class SeliaDocsRepository(
     suspend fun renameNotebook(id: String, title: String) {
         val normalized = title.trim()
         require(normalized.isNotEmpty())
-        notebooks.updateNotebook(getNotebook(id).copy(title = normalized, updatedAt = clock()))
+        database.withTransaction {
+            touch(getNotebook(id).copy(title = normalized))
+        }
     }
 
     suspend fun setFingerDrawing(notebookId: String, enabled: Boolean) {
@@ -679,19 +681,36 @@ internal class SeliaDocsRepository(
     }
 
     suspend fun setFavorite(id: String, favorite: Boolean) {
-        notebooks.updateNotebook(getNotebook(id).copy(favorite = favorite, updatedAt = clock()))
+        database.withTransaction {
+            touch(getNotebook(id).copy(favorite = favorite))
+        }
     }
 
     suspend fun setTrashed(id: String, trashed: Boolean) {
-        val now = clock()
-        notebooks.updateNotebook(
-            getNotebook(id).copy(trashedAt = now.takeIf { trashed }, updatedAt = now),
-        )
+        database.withTransaction {
+            val notebook = getNotebook(id)
+            // A restore and a second trip to Trash can share a clock tick.
+            val revision = nextRevision(notebook.updatedAt)
+            notebooks.updateNotebook(notebook.copy(trashedAt = revision.takeIf { trashed }, updatedAt = revision))
+        }
     }
 
     suspend fun deleteNotebook(id: String) {
         notebooks.deleteNotebook(getNotebook(id))
     }
+
+    suspend fun deleteTrashedNotebook(displayed: NotebookEntity): List<String> =
+        database.withTransaction {
+            require(displayed.trashedAt != null && getNotebook(displayed.id) == displayed) {
+                "The notebook in Trash changed"
+            }
+            val assetIds = notebooks.getNotebookAssetIds(displayed.id)
+            notebooks.deleteNotebook(displayed)
+            assetIds
+        }
+
+    suspend fun loadNotebookText(id: String): List<PageTextPart> =
+        pageContent.getNotebookText(id).also { require(it.isNotEmpty()) { "Notebook not found" } }
 
     suspend fun loadNotebook(id: String): NotebookContent =
         database.withTransaction {
@@ -720,18 +739,20 @@ internal class SeliaDocsRepository(
     }
 
     private suspend fun touch(notebook: NotebookEntity) {
-        notebooks.updateNotebook(notebook.copy(updatedAt = clock()))
+        notebooks.updateNotebook(notebook.copy(updatedAt = nextRevision(notebook.updatedAt)))
+    }
+
+    private fun nextRevision(previous: Long): Long {
+        val now = clock()
+        return when {
+            now > previous -> now
+            previous == Long.MAX_VALUE -> 0L
+            else -> previous + 1
+        }
     }
 
     private suspend fun touchPage(page: PageEntity) {
-        val now = clock()
-        val updatedAt =
-            when {
-                now > page.updatedAt -> now
-                page.updatedAt == Long.MAX_VALUE -> 0L
-                else -> page.updatedAt + 1
-            }
-        notebooks.updatePage(page.copy(updatedAt = updatedAt))
+        notebooks.updatePage(page.copy(updatedAt = nextRevision(page.updatedAt)))
         touch(requireNotNull(notebooks.getNotebook(page.notebookId)))
     }
 
