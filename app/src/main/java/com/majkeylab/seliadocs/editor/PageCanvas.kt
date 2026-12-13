@@ -154,9 +154,9 @@ internal fun PageCanvas(
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onStrokeFinished: (String, Stroke) -> Unit,
-    onEraseFinished: (String, List<CanvasPoint>) -> Unit,
+    onEraseFinished: (String, EraserGesture) -> Unit,
     onSelectContent: (String, List<CanvasPoint>) -> Unit,
-    onMoveSelection: (String, CanvasPoint) -> Unit,
+    onMoveSelection: (String, InkMove) -> Unit,
     onPageTextChanged: (String, String) -> Unit,
     onCommitElementTransform: (ElementTransform) -> Unit,
     onSelectElement: (String) -> Unit = {},
@@ -286,9 +286,9 @@ private fun Paper(
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onStrokeFinished: (String, Stroke) -> Unit,
-    onEraseFinished: (String, List<CanvasPoint>) -> Unit,
+    onEraseFinished: (String, EraserGesture) -> Unit,
     onSelectContent: (String, List<CanvasPoint>) -> Unit,
-    onMoveSelection: (String, CanvasPoint) -> Unit,
+    onMoveSelection: (String, InkMove) -> Unit,
     onPageTextChanged: (String, String) -> Unit,
     onCommitElementTransform: (ElementTransform) -> Unit,
     onSelectElement: (String) -> Unit,
@@ -330,7 +330,8 @@ private fun Paper(
                 )
             } ?: strokes
         }
-    val decodedStrokes = remember(renderedStrokes) { renderedStrokes.map(StrokeEntity::toInkStroke) }
+    val inkCache = remember(page.id) { PageInkCache() }
+    val decodedStrokes = remember(renderedStrokes) { inkCache.decode(renderedStrokes) }
     val selected =
         remember(strokes, selectedStrokeIds) {
             strokes.mapIndexedNotNull { index, stroke -> index.takeIf { stroke.id in selectedStrokeIds } }.toSet()
@@ -358,8 +359,7 @@ private fun Paper(
         ) {
             mutableStateOf<ElementTransform?>(null)
         }
-    var overlayGestureOwned by remember(page.id, selectedElement?.id) { mutableStateOf(false) }
-    val overlayGestureOwnedState = rememberUpdatedState(overlayGestureOwned)
+    val overlayGestureOwned = remember(page.id) { AtomicBoolean(false) }
     BoxWithConstraints(
         Modifier.fillMaxSize().padding(24.dp).clipToBounds(),
         contentAlignment = Alignment.Center,
@@ -479,7 +479,7 @@ private fun Paper(
                                     pinchOwned = true
                                 }
                             }
-                            val overlayOwned = overlayGestureOwnedState.value && touches.size < 2
+                            val overlayOwned = overlayGestureOwned.get() && touches.size < 2
                             val gestureOwned = overlayOwned || (tool == EditorTool.TYPE && touches.isNotEmpty())
                             if (
                                 canUpdatePageViewport(
@@ -656,7 +656,9 @@ private fun Paper(
                     initialDraft = initialPageTextDraft,
                     inputEnabled = pageTextInputEnabled && isCurrentPage(),
                 )
-                if ((pdfSelection != null || pdfRegion != null) && isCurrentPage()) {
+                if ((pdfSelection != null || pdfRegion != null) && selectedStrokeIds.isEmpty() &&
+                    selectedElement == null && isCurrentPage()
+                ) {
                     PdfSelectionPreview(pdfSelection, pdfRegion, Modifier.fillMaxSize())
                 }
                 if (pdfSearchHighlight != null && isCurrentPage()) {
@@ -698,16 +700,12 @@ private fun Paper(
 
                                 override fun onStrokeCanceled(pointerId: Int) = Unit
 
-                                override fun onEraseFinished(points: List<CanvasPoint>) {
-                                    onEraseFinished(page.id, points)
+                                override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
+                                    onEraseFinished(page.id, EraserGesture(points, radius))
                                 }
 
                                 override fun onLassoFinished(points: List<CanvasPoint>) {
                                     onSelectContent(page.id, points)
-                                }
-
-                                override fun onMoveSelection(delta: CanvasPoint) {
-                                    onMoveSelection(page.id, delta)
                                 }
                             }
                         if (contentReady) view.setStrokes(decodedStrokes, selected, contentRevision)
@@ -734,11 +732,14 @@ private fun Paper(
                         scaleY = scaleY,
                         onPreview = { previewTransform = it },
                         onCommit = onCommitElementTransform,
-                        onGestureOwnershipChange = { overlayGestureOwned = it },
+                        onGestureOwnershipChange = overlayGestureOwned::set,
                         eraserPointerId = eraserPointerId,
                         onBoundsChanged = selectionBounds::set,
                     )
                 } else if (selectionEnabled && tool == EditorTool.LASSO && selectedInkBounds != null) {
+                    val margin = remember(strokes, selectedStrokeIds) {
+                        strokes.filter { it.id in selectedStrokeIds }.maxOf(StrokeEntity::size) / 2f
+                    }
                     InkSelectionOverlay(
                         bounds = selectedInkBounds,
                         scaleX = scaleX,
@@ -748,8 +749,15 @@ private fun Paper(
                             inkPreview = null
                             onCommitInkTransform(transform)
                         },
-                        onMove = { delta -> onMoveSelection(page.id, delta) },
-                        onGestureOwnershipChange = { overlayGestureOwned = it },
+                        onMove = { move -> onMoveSelection(page.id, move) },
+                        onMovePreview = { delta -> inkCanvas.get()?.previewMove(delta) },
+                        moveLimits = Rect(
+                            minOf(0f, -selectedInkBounds.left - margin),
+                            minOf(0f, -selectedInkBounds.top - margin),
+                            maxOf(0f, page.widthPoints - selectedInkBounds.right + margin),
+                            maxOf(0f, page.heightPoints - selectedInkBounds.bottom + margin),
+                        ),
+                        onGestureOwnershipChange = overlayGestureOwned::set,
                         eraserPointerId = eraserPointerId,
                         onBoundsChanged = selectionBounds::set,
                     )

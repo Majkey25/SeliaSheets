@@ -1,6 +1,8 @@
 package com.majkeylab.seliadocs.editor
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -18,7 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -29,15 +35,19 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.majkeylab.seliadocs.R
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 internal data class InkSelectionTransform(
     val scale: Float = 1f,
     val rotationDegrees: Float = 0f,
 )
+
+internal class InkMove(val delta: CanvasPoint, val onRejected: () -> Unit = {})
 
 @Composable
 internal fun InkSelectionOverlay(
@@ -46,7 +56,9 @@ internal fun InkSelectionOverlay(
     scaleY: Float,
     onPreview: (InkSelectionTransform?) -> Unit,
     onCommit: (InkSelectionTransform) -> Unit,
-    onMove: (CanvasPoint) -> Unit = {},
+    onMove: (InkMove) -> Unit = {},
+    onMovePreview: (CanvasPoint?) -> Unit = {},
+    moveLimits: Rect? = null,
     onGestureOwnershipChange: (Boolean) -> Unit = {},
     eraserPointerId: AtomicInteger? = null,
     onBoundsChanged: (Rect?) -> Unit = {},
@@ -68,7 +80,14 @@ internal fun InkSelectionOverlay(
     val latestBoundsChanged = rememberUpdatedState(onBoundsChanged)
     val activeEraserPointer = eraserPointerId ?: remember(bounds) { AtomicInteger(-1) }
     var current by remember(bounds, scaleX, scaleY) { mutableStateOf(InkSelectionTransform()) }
-    var moveDelta by remember(bounds, scaleX, scaleY) { mutableStateOf(CanvasPoint(0f, 0f)) }
+    // Unrelated page saves must not restart a drag. A committed translation changes the bounds.
+    val move = remember(bounds, scaleX, scaleY) { mutableStateOf(Offset.Zero) }
+    val latestMoveState = rememberUpdatedState(move)
+    val latestMove = rememberUpdatedState(onMove)
+    val latestMovePreview = rememberUpdatedState(onMovePreview)
+    DisposableEffect(move) {
+        onDispose { latestMovePreview.value(null) }
+    }
     DisposableEffect(Unit) {
         onDispose {
             latestGestureOwnership.value(false)
@@ -102,10 +121,15 @@ internal fun InkSelectionOverlay(
     val height = bounds.height * scaleY * current.scale
     val left = bounds.center.x - bounds.width * current.scale / 2f
     val top = bounds.center.y - bounds.height * current.scale / 2f
+    val moveWidth = maxOf(width, TOUCH_TARGET)
+    val moveHeight = maxOf(height, TOUCH_TARGET)
+    val moveX = HANDLE_REGION + (width - moveWidth) / 2f
+    val moveTop = HANDLE_REGION + (height - moveHeight) / 2f
     Box(
         modifier =
             Modifier
                 .offset((left * scaleX - HANDLE_REGION).dp, (top * scaleY - HANDLE_REGION).dp)
+                .offset { IntOffset(move.value.x.roundToInt(), move.value.y.roundToInt()) }
                 .size((width + HANDLE_REGION * 2f).dp, (height + HANDLE_REGION * 2f).dp)
                 .rotate(current.rotationDegrees)
                 .zIndex(4f)
@@ -118,35 +142,55 @@ internal fun InkSelectionOverlay(
             Modifier
                 .offset(HANDLE_REGION.dp, HANDLE_REGION.dp)
                 .size(width.dp, height.dp)
-                .border(2.dp, MaterialTheme.colorScheme.primary)
-                .pointerInput(bounds, scaleX, scaleY) {
-                    detectDragGestures(
-                        onDragStart = {
-                            if (activeEraserPointer.get() < 0) onGestureOwnershipChange(true)
-                        },
-                        onDragCancel = {
-                            moveDelta = CanvasPoint(0f, 0f)
-                            onGestureOwnershipChange(false)
-                        },
-                        onDragEnd = {
-                            val committed = moveDelta
-                            moveDelta = CanvasPoint(0f, 0f)
-                            onGestureOwnershipChange(false)
-                            if (
-                                activeEraserPointer.get() < 0 &&
-                                (committed.x != 0f || committed.y != 0f)
-                            ) {
-                                onMove(committed)
+                .border(1.dp, MaterialTheme.colorScheme.primary),
+        )
+        Box(
+            Modifier
+                .offset(moveX.dp, moveTop.dp)
+                .size(moveWidth.dp, moveHeight.dp)
+                .pointerInput(move, moveLimits) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (activeEraserPointer.get() >= 0 || move.value != Offset.Zero) return@awaitEachGesture
+                        latestGestureOwnership.value(true)
+                        var travel = Offset.Zero
+                        var dragging = false
+                        var submitted = false
+                        val slop = if (down.type == PointerType.Stylus) 0f else viewConfiguration.touchSlop
+                        val reset = {
+                            move.value = Offset.Zero
+                            if (latestMoveState.value === move) latestMovePreview.value(null)
+                        }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (down.type == PointerType.Touch && event.changes.size > 1) break
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed || activeEraserPointer.get() >= 0) break
+                                travel += change.positionChange()
+                                if (travel.getDistance() > slop) dragging = true
+                                if (dragging) {
+                                    change.consume()
+                                    val x = pointerDeltaToPage(travel.x, density.density, scaleX)
+                                    val y = pointerDeltaToPage(travel.y, density.density, scaleY)
+                                    val delta = CanvasPoint(
+                                        moveLimits?.let { x.coerceIn(it.left, it.right) } ?: x,
+                                        moveLimits?.let { y.coerceIn(it.top, it.bottom) } ?: y,
+                                    )
+                                    move.value = Offset(delta.x * density.density * scaleX, delta.y * density.density * scaleY)
+                                    latestMovePreview.value(delta)
+                                    if (!change.pressed && move.value.getDistance() >= 1f) {
+                                        // Keep the preview at drop until the saved page arrives or the move fails.
+                                        submitted = true
+                                        latestMove.value(InkMove(delta, reset))
+                                    }
+                                }
+                                if (!change.pressed) break
                             }
-                        },
-                    ) { change, amount ->
-                        if (activeEraserPointer.get() >= 0) return@detectDragGestures
-                        change.consume()
-                        moveDelta =
-                            CanvasPoint(
-                                moveDelta.x + pointerDeltaToPage(amount.x, density.density, scaleX),
-                                moveDelta.y + pointerDeltaToPage(amount.y, density.density, scaleY),
-                            )
+                        } finally {
+                            if (!submitted) reset()
+                            latestGestureOwnership.value(false)
+                        }
                     }
                 }
                 .semantics {
@@ -154,19 +198,19 @@ internal fun InkSelectionOverlay(
                     customActions =
                         listOf(
                             CustomAccessibilityAction(moveLeft) {
-                                onMove(CanvasPoint(-MOVE_STEP, 0f))
+                                onMove(InkMove(CanvasPoint(-MOVE_STEP, 0f)))
                                 true
                             },
                             CustomAccessibilityAction(moveRight) {
-                                onMove(CanvasPoint(MOVE_STEP, 0f))
+                                onMove(InkMove(CanvasPoint(MOVE_STEP, 0f)))
                                 true
                             },
                             CustomAccessibilityAction(moveUp) {
-                                onMove(CanvasPoint(0f, -MOVE_STEP))
+                                onMove(InkMove(CanvasPoint(0f, -MOVE_STEP)))
                                 true
                             },
                             CustomAccessibilityAction(moveDown) {
-                                onMove(CanvasPoint(0f, MOVE_STEP))
+                                onMove(InkMove(CanvasPoint(0f, MOVE_STEP)))
                                 true
                             },
                         )
@@ -178,8 +222,8 @@ internal fun InkSelectionOverlay(
             modifier =
                 Modifier
                     .offset(
-                        (HANDLE_REGION + width - TOUCH_TARGET / 2f).dp,
-                        (HANDLE_REGION + height - TOUCH_TARGET / 2f).dp,
+                        (moveX + moveWidth).dp,
+                        (moveTop + moveHeight - TOUCH_TARGET / 2f).dp,
                     )
                     .pointerInput(bounds, scaleX, scaleY) {
                         detectDragGestures(
@@ -226,7 +270,7 @@ internal fun InkSelectionOverlay(
                 Modifier
                     .offset(
                         (HANDLE_REGION + width / 2f - TOUCH_TARGET / 2f).dp,
-                        0.dp,
+                        (moveTop - TOUCH_TARGET).dp,
                     )
                     .pointerInput(bounds) {
                         detectDragGestures(
@@ -287,7 +331,7 @@ private fun InkHandle(contentDescription: String, modifier: Modifier) {
 
 private const val TOUCH_TARGET = 48f
 private const val VISUAL_HANDLE = 16f
-private const val HANDLE_REGION = 52f
+private const val HANDLE_REGION = 72f
 private const val MIN_SCALE = 0.25f
 private const val MAX_SCALE = 4f
 private const val SCALE_STEP = 1.1f

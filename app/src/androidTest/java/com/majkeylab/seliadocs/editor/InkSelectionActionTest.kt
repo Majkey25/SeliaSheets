@@ -219,7 +219,7 @@ class InkSelectionActionTest {
             try {
                 assertTrue(gateAcquired.await(5, TimeUnit.SECONDS))
                 onMain {
-                    viewModel.moveSelectedStrokes(pageId, CanvasPoint(20f, 0f))
+                    viewModel.moveSelectedStrokes(pageId, InkMove(CanvasPoint(20f, 0f)))
                     viewModel.selectStrokes(pageId, selectionAroundSecondStroke())
                 }
             } finally {

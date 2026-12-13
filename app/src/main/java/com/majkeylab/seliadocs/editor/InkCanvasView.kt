@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.GestureDetector
 import android.view.View
 import android.widget.FrameLayout
+import androidx.core.graphics.withScale
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
@@ -28,14 +29,17 @@ internal enum class EditorTool { TYPE, PEN, PENCIL, HIGHLIGHTER, ERASER, LASSO }
 
 internal enum class EraserMode { SEGMENT, STROKE }
 
-private enum class GestureKind { ERASE, LASSO, MOVE }
+internal const val MAX_ERASER_RADIUS = 16f
+private const val ERASER_RADIUS_DP = 6f
+
+private enum class GestureKind { ERASE, LASSO }
 
 private sealed interface PendingEdit {
     class Ink(val id: InProgressStrokeId, val input: InkInputCapture) : PendingEdit {
         var finished = false
         var stroke: Stroke? = null
     }
-    class Gesture(val kind: GestureKind, val points: List<CanvasPoint>) : PendingEdit
+    class Gesture(val kind: GestureKind, val points: List<CanvasPoint>, val radius: Float = 0f) : PendingEdit
 }
 
 private data class ActiveStroke(val edit: PendingEdit.Ink, val toolType: Int) {
@@ -64,14 +68,13 @@ internal class InkCanvasView @JvmOverloads constructor(
 
         fun onStrokeCanceled(pointerId: Int)
 
-        fun onEraseFinished(points: List<CanvasPoint>) = Unit
+        fun onEraseFinished(points: List<CanvasPoint>, radius: Float) = Unit
 
         fun onLassoFinished(points: List<CanvasPoint>) = Unit
-
-        fun onMoveSelection(delta: CanvasPoint) = Unit
     }
 
     private val finishedView = FinishedInkView(context)
+    private val movingInk = finishedView.movingInk
     private var inProgressView = InProgressStrokesView(context)
     // Only the API 33+ backend replaces its render thread with each viewport.
     private val replaceAuthoringOnSurfaceChanges = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -93,6 +96,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     private val touchListener = OnTouchListener { _, event -> handleMotionEvent(event) }
     private var gesturePointerId: Int? = null
     private var gestureKind: GestureKind? = null
+    private var gestureRadius = 0f
     private var gestureToolType: Int? = null
     private var pageWidth = 595f
     private var pageHeight = 842f
@@ -118,6 +122,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     init {
         addView(finishedView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(inProgressView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(movingInk, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(gestureOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
@@ -157,6 +162,13 @@ internal class InkCanvasView @JvmOverloads constructor(
         finishedView.setStrokes(strokes, selected, contentRevision)
     }
 
+    fun previewMove(delta: CanvasPoint?) {
+        finishedView.hideSelection(delta != null)
+        movingInk.visibility = if (delta == null) INVISIBLE else VISIBLE
+        movingInk.translationX = (delta?.x ?: 0f) * width / pageWidth
+        movingInk.translationY = (delta?.y ?: 0f) * height / pageHeight
+    }
+
     fun finishStrokeSave(stroke: Stroke, committedRevision: Long?) {
         finishedView.finishStrokeSave(stroke, committedRevision)
     }
@@ -170,6 +182,8 @@ internal class InkCanvasView @JvmOverloads constructor(
         pageWidth = width.toFloat()
         pageHeight = height.toFloat()
         finishedView.setPageSize(pageWidth, pageHeight)
+        movingInk.pageWidth = pageWidth
+        movingInk.pageHeight = pageHeight
         gestureOverlay.setPageSize(pageWidth, pageHeight)
     }
 
@@ -269,15 +283,8 @@ internal class InkCanvasView @JvmOverloads constructor(
                 is PendingEdit.Gesture -> {
                     pendingEdits.removeFirst()
                     when (edit.kind) {
-                        GestureKind.ERASE -> listener?.onEraseFinished(edit.points)
+                        GestureKind.ERASE -> listener?.onEraseFinished(edit.points, edit.radius)
                         GestureKind.LASSO -> listener?.onLassoFinished(edit.points)
-                        GestureKind.MOVE -> {
-                            val first = edit.points.firstOrNull()
-                            val last = edit.points.lastOrNull()
-                            if (first != null && last != null) {
-                                listener?.onMoveSelection(CanvasPoint(last.x - first.x, last.y - first.y))
-                            }
-                        }
                     }
                 }
             }
@@ -380,22 +387,32 @@ internal class InkCanvasView @JvmOverloads constructor(
             gestureOverlay.setHover(null, 0f)
             return false
         }
+        val radius = if (tool == EditorTool.ERASER || isStylusEraser(event, pointerIndex)) {
+            eraserRadius()
+        } else {
+            maxOf(brush.size / 2f, 4f)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER -> {
                 inProgressView.eagerInit()
                 gestureOverlay.setHover(
                     pagePoint(event, event.getPointerId(pointerIndex)),
-                    maxOf(brush.size / 2f, 4f),
+                    radius,
                 )
             }
             MotionEvent.ACTION_HOVER_MOVE ->
                 gestureOverlay.setHover(
                     pagePoint(event, event.getPointerId(pointerIndex)),
-                    maxOf(brush.size / 2f, 4f),
+                    radius,
                 )
             MotionEvent.ACTION_HOVER_EXIT -> gestureOverlay.setHover(null, 0f)
         }
         return false
+    }
+
+    private fun eraserRadius(): Float {
+        val scale = minOf(width / pageWidth, height / pageHeight)
+        return minOf(MAX_ERASER_RADIUS, ERASER_RADIUS_DP * resources.displayMetrics.density / scale)
     }
 
     private fun startAdditionalInteraction(event: MotionEvent): Boolean {
@@ -431,14 +448,13 @@ internal class InkCanvasView @JvmOverloads constructor(
         val gesture =
             when {
                 selectedTool == EditorTool.ERASER -> GestureKind.ERASE
-                selectedTool == EditorTool.LASSO && finishedView.selectionContains(pagePoint(event, pointerId)) ->
-                    GestureKind.MOVE
                 selectedTool == EditorTool.LASSO -> GestureKind.LASSO
                 else -> null
             }
         if (gesture != null) {
             gesturePointerId = pointerId
             gestureKind = gesture
+            gestureRadius = if (gesture == GestureKind.ERASE) eraserRadius() else 0f
             gestureToolType = inputTool
             gesturePoints.clear()
             addGesturePoint(event, pointerId, includeHistory = false)
@@ -535,7 +551,7 @@ internal class InkCanvasView @JvmOverloads constructor(
         if (event.flags and MotionEvent.FLAG_CANCELED != 0) {
             listener?.onStrokeCanceled(pointerId)
         } else {
-            gestureKind?.let { pendingEdits.addLast(PendingEdit.Gesture(it, points)) }
+            gestureKind?.let { pendingEdits.addLast(PendingEdit.Gesture(it, points, gestureRadius)) }
         }
         clearGesture()
         drainPendingEdits()
@@ -544,6 +560,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     }
 
     private fun clearGesture() {
+        if (gestureKind == GestureKind.ERASE) gestureOverlay.setHover(null, 0f)
         gesturePointerId = null
         gestureKind = null
         gestureToolType = null
@@ -572,6 +589,7 @@ internal class InkCanvasView @JvmOverloads constructor(
         gesturePoints +=
             pagePoint(event, pointerId)
         if (gestureKind == GestureKind.LASSO) gestureOverlay.setPoints(gesturePoints)
+        if (gestureKind == GestureKind.ERASE) gestureOverlay.setHover(gesturePoints.last(), gestureRadius)
         return true
     }
 
@@ -650,7 +668,7 @@ private class GestureOverlayView(context: Context) : View(context) {
     }
 
     fun setPoints(values: List<CanvasPoint>) {
-        points = values.toList()
+        points = values
         invalidate()
     }
 
@@ -682,23 +700,19 @@ private class GestureOverlayView(context: Context) : View(context) {
 }
 
 private class FinishedInkView(context: Context) : View(context) {
+    val movingInk = MovingInkView(context)
     private val strokes = mutableListOf<Stroke>()
     private val pendingSaves = mutableMapOf<Stroke, Long?>()
     private var suppliedStrokes: List<Stroke> = emptyList()
     private var suppliedRevision: Long? = null
     private val renderer = ViewStrokeRenderer(CanvasStrokeRenderer.create(), this)
-    private val selectionPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(49, 86, 217)
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
-        }
-    private var selected: Set<Int> = emptySet()
+    private var suppliedSelection: Set<Int> = emptySet()
+    private var selectionHidden = false
     private var pageWidth = 595f
     private var pageHeight = 842f
 
     fun setPageSize(width: Float, height: Float) {
+        if (pageWidth == width && pageHeight == height) return
         pageWidth = width
         pageHeight = height
         invalidate()
@@ -707,10 +721,11 @@ private class FinishedInkView(context: Context) : View(context) {
     fun setStrokes(values: List<Stroke>, selected: Set<Int>, contentRevision: Long) {
         val previous = suppliedRevision
         if (previous != null && !isSameOrNewerInkRevision(contentRevision, previous)) return
+        if (previous == contentRevision && values == suppliedStrokes && selected == suppliedSelection) return
+        suppliedSelection = selected
         suppliedStrokes = values.toList()
         suppliedRevision = contentRevision
         applySuppliedStrokes()
-        this.selected = selected
         invalidate()
     }
 
@@ -735,6 +750,7 @@ private class FinishedInkView(context: Context) : View(context) {
         if (pendingSaves.isNotEmpty()) return
         strokes.clear()
         strokes.addAll(suppliedStrokes)
+        movingInk.setSelection(suppliedStrokes, suppliedSelection)
     }
 
     fun beginStrokeSave(stroke: Stroke) {
@@ -745,52 +761,49 @@ private class FinishedInkView(context: Context) : View(context) {
         strokes.addAll(values)
     }
 
-    fun selectionContains(point: CanvasPoint): Boolean =
-        selected.any { index ->
-            strokes.getOrNull(index)?.let(::strokeBounds)?.contains(point, padding = 12f) == true
-        }
+    fun hideSelection(hide: Boolean) {
+        if (selectionHidden == hide) return
+        selectionHidden = hide
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         renderer.drawWithStrokes(canvas) { scope ->
-            canvas.save()
-            canvas.scale(width / pageWidth, height / pageHeight)
-            strokes.forEach(scope::drawStroke)
-            selected.forEach { index -> strokes.getOrNull(index)?.let { drawSelection(canvas, it) } }
-            canvas.restore()
+            canvas.withScale(width / pageWidth, height / pageHeight) {
+                strokes.forEachIndexed { index, stroke ->
+                    if (!selectionHidden || index !in movingInk.selected) scope.drawStroke(stroke)
+                }
+            }
         }
     }
-
-    private fun drawSelection(canvas: Canvas, stroke: Stroke) {
-        val bounds = strokeBounds(stroke) ?: return
-        canvas.drawRect(
-            bounds.left - 6f,
-            bounds.top - 6f,
-            bounds.right + 6f,
-            bounds.bottom + 6f,
-            selectionPaint,
-        )
-    }
 }
 
-private data class StrokeBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
-    fun contains(point: CanvasPoint, padding: Float): Boolean =
-        point.x in (left - padding)..(right + padding) &&
-            point.y in (top - padding)..(bottom + padding)
-}
+// Translate a separate display list while dragging, leaving the rest of the page untouched.
+private class MovingInkView(context: Context) : View(context) {
+    private val renderer = ViewStrokeRenderer(CanvasStrokeRenderer.create(), this)
+    private var strokes: List<Stroke> = emptyList()
+    var selected: Set<Int> = emptySet()
+        private set
+    var pageWidth = 595f
+    var pageHeight = 842f
 
-private fun strokeBounds(stroke: Stroke): StrokeBounds? {
-    if (stroke.inputs.size == 0) return null
-    var left = Float.POSITIVE_INFINITY
-    var top = Float.POSITIVE_INFINITY
-    var right = Float.NEGATIVE_INFINITY
-    var bottom = Float.NEGATIVE_INFINITY
-    repeat(stroke.inputs.size) { index ->
-        val input = stroke.inputs[index]
-        left = minOf(left, input.x)
-        top = minOf(top, input.y)
-        right = maxOf(right, input.x)
-        bottom = maxOf(bottom, input.y)
+    init {
+        visibility = INVISIBLE
     }
-    return StrokeBounds(left, top, right, bottom)
+
+    fun setSelection(values: List<Stroke>, indices: Set<Int>) {
+        if (strokes === values && selected == indices) return
+        strokes = values
+        selected = indices
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        renderer.drawWithStrokes(canvas) { scope ->
+            canvas.withScale(width / pageWidth, height / pageHeight) {
+                selected.forEach { index -> strokes.getOrNull(index)?.let(scope::drawStroke) }
+            }
+        }
+    }
 }

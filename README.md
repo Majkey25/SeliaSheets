@@ -11,9 +11,9 @@
 
 SeliaSheets is a private, offline-first Android notebook for students. It combines ordered paper pages, AndroidX Ink, full-page typing, chapters, imported PDFs, images, smart shapes, local arithmetic, and editable backups.
 
-Download `0.10.4` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.10.4/SeliaSheets-0.10.4.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.10.4/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.10.4).
+Download `0.10.5` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.10.5/SeliaSheets-0.10.5.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.10.5/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.10.5).
 
-This release fixes delayed autosaves that could bring back deleted text and checks the notebook in Trash before permanent deletion. Word export now reads only page text and text boxes. See [supported import formats and limits](docs/IMPORT_FORMATS.md).
+Zoom in for finer erasing. Lasso selections now follow your finger or pen as you drag, and crowded pages respond faster when selecting or erasing handwriting. See [supported import formats and limits](docs/IMPORT_FORMATS.md).
 
 Google Play distribution depends on its review and testing track. The GitHub APK and Google Play app use different signing keys. Keep the same distribution channel when updating to preserve your installation and data.
 

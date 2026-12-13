@@ -8,12 +8,20 @@ internal data class CanvasPoint(val x: Float, val y: Float)
 
 internal data class StrokePath(val id: String, val points: List<CanvasPoint>)
 
+internal data class EraserGesture(val points: List<CanvasPoint>, val radius: Float)
+
 internal fun selectStrokes(lasso: List<CanvasPoint>, strokes: List<StrokePath>): Set<String> {
     if (lasso.size < 3) return emptySet()
+    val left = lasso.minOf(CanvasPoint::x)
+    val right = lasso.maxOf(CanvasPoint::x)
+    val top = lasso.minOf(CanvasPoint::y)
+    val bottom = lasso.maxOf(CanvasPoint::y)
     return strokes
         .filter { stroke ->
-            stroke.points.isNotEmpty() &&
-                stroke.points.count { point -> point.inside(lasso) } * 2 >= stroke.points.size
+            val inside = stroke.points.count { point ->
+                point.x in left..right && point.y in top..bottom && point.inside(lasso)
+            }
+            inside > stroke.points.size / 2
         }
         .mapTo(mutableSetOf(), StrokePath::id)
 }
@@ -68,6 +76,11 @@ internal fun segmentsWithinRadius(
     radius: Float,
 ): Boolean {
     require(radius >= 0f)
+    if (max(firstStart.x, firstEnd.x) + radius < min(secondStart.x, secondEnd.x) ||
+        max(secondStart.x, secondEnd.x) + radius < min(firstStart.x, firstEnd.x) ||
+        max(firstStart.y, firstEnd.y) + radius < min(secondStart.y, secondEnd.y) ||
+        max(secondStart.y, secondEnd.y) + radius < min(firstStart.y, firstEnd.y)
+    ) return false
     if (segmentsIntersect(firstStart, firstEnd, secondStart, secondEnd)) return true
     val radiusSquared = radius * radius
     return minOf(
@@ -105,7 +118,9 @@ internal fun distanceToSegmentSquared(point: CanvasPoint, start: CanvasPoint, en
     if (lengthSquared == 0f) return distanceSquared(point, start)
     val projection =
         max(0f, min(1f, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared))
-    return distanceSquared(point, CanvasPoint(start.x + projection * dx, start.y + projection * dy))
+    val offsetX = point.x - (start.x + projection * dx)
+    val offsetY = point.y - (start.y + projection * dy)
+    return offsetX * offsetX + offsetY * offsetY
 }
 
 private fun segmentsIntersect(

@@ -32,7 +32,7 @@
 
 1. Enroll in Play App Signing.
 2. Update Data safety from [`DATA_SAFETY.md`](DATA_SAFETY.md) and confirm that the hosted privacy policy matches it.
-3. Upload the verified signed `app-release.aab` to the existing closed testing track. Confirm that version code 32 for `0.10.4` exceeds every previously uploaded code in Console before submitting.
+3. Upload the verified signed `app-release.aab` to the existing closed testing track. Confirm that version code 33 for `0.10.5` exceeds every previously uploaded code in Console before submitting.
 4. Add the English release notes from [`STORE_LISTING.md`](STORE_LISTING.md).
 5. Confirm the package, version, target SDK, tester list, and dashboard status before publishing the closed release.
 6. Do not publish to production until Play reports zero blocking tasks and the hosted privacy URL is live.

@@ -156,8 +156,7 @@ private data class PageSnapshot(
                 val left = strokes[index]
                 val right = other.strokes[index]
                 left.id == right.id && left.pageId == right.pageId && left.zIndex == right.zIndex &&
-                    left.brushKind == right.brushKind && left.colorArgb == right.colorArgb &&
-                    left.size == right.size && left.epsilon == right.epsilon && left.inputs.contentEquals(right.inputs)
+                    left.hasSameInk(right)
             }
 }
 
@@ -670,22 +669,31 @@ internal class EditorViewModel(
         }
     }
 
-    fun eraseStrokes(pageId: String, points: List<CanvasPoint>) = mutate {
-        if (points.isEmpty()) return@mutate
+    fun eraseStrokes(pageId: String, gesture: EraserGesture) =
+        eraseStrokes(pageId, gesture.points, gesture.radius)
+
+    fun eraseStrokes(
+        pageId: String,
+        points: List<CanvasPoint>,
+        radius: Float = MAX_ERASER_RADIUS,
+        mode: EraserMode = controls.value.eraserMode,
+    ) = mutate {
+        if (points.isEmpty() || !radius.isFinite() || radius <= 0f) return@mutate
         val history = history(pageId)
         val original = history.current.strokes
         val remaining =
-            when (controls.value.eraserMode) {
+            when (mode) {
                 EraserMode.STROKE -> {
                     withContext(Dispatchers.Default) {
-                        original.filterNot { stroke -> hitStrokePath(points, ERASER_RADIUS, stroke.toStrokePath()) }
+                        original.filterNot { stroke -> hitStrokePath(points, radius + stroke.size / 2f, stroke.toStrokePath()) }
                     }
                 }
                 EraserMode.SEGMENT -> {
                     withContext(Dispatchers.Default) {
                         original
                             .flatMap { stroke ->
-                                stroke.eraseSegments(points, ERASER_RADIUS) { UUID.randomUUID().toString() }
+                                // Leave room for the round ends of the two remaining pieces.
+                                stroke.eraseSegments(points, radius + stroke.size / 2f) { UUID.randomUUID().toString() }
                             }
                             .mapIndexed { index, stroke -> stroke.copy(zIndex = index) }
                     }
@@ -693,13 +701,17 @@ internal class EditorViewModel(
             }
         // Vector shapes erase as whole objects in both modes; ink follows the selected mode.
         val elements = withContext(Dispatchers.Default) {
-            history.current.elements.filterNot { element -> hitShapePath(points, ERASER_RADIUS, element) }
+            history.current.elements.filterNot { element -> hitShapePath(points, radius, element) }
         }
         if (remaining.map(StrokeEntity::id) == original.map(StrokeEntity::id) &&
             elements.size == history.current.elements.size
         ) return@mutate
-        repository.replacePageContent(pageId, remaining, elements, history.current.blocks)
-        history.push(snapshot(pageId))
+        if (elements.size == history.current.elements.size) {
+            repository.replaceStrokes(pageId, remaining)
+        } else {
+            repository.replacePageContent(pageId, remaining, elements, history.current.blocks)
+        }
+        history.push(history.current.copy(strokes = remaining, elements = elements))
         controls.value = controls.value.copy(
             selectedStrokeIds = controls.value.selectedStrokeIds intersect remaining.mapTo(mutableSetOf(), StrokeEntity::id),
             selectedElementId = controls.value.selectedElementId?.takeIf { id -> elements.any { it.id == id } },
@@ -709,7 +721,8 @@ internal class EditorViewModel(
 
     fun selectStrokes(pageId: String, lasso: List<CanvasPoint>) {
         dismissPdfSelection()
-        val strokes = state.value.strokes.filter { it.pageId == pageId }.map(StrokeEntity::toStrokePath)
+        val strokes = if (lasso.size < 3) emptyList() else
+            state.value.strokes.filter { it.pageId == pageId }.map(StrokeEntity::toStrokePath)
         controls.value =
             controls.value.copy(
                 selectedStrokeIds = selectStrokes(lasso, strokes),
@@ -961,16 +974,19 @@ internal class EditorViewModel(
         }
     }
 
-    fun moveSelectedStrokes(pageId: String, delta: CanvasPoint) {
+    fun moveSelectedStrokes(pageId: String, move: InkMove) {
+        val delta = move.delta
         val selectedIds = controls.value.selectedStrokeIds
-        mutate {
+        var saved = false
+        mutate(onComplete = { if (!saved) move.onRejected() }) {
             if (!delta.x.isFinite() || !delta.y.isFinite()) return@mutate
             if (selectedIds.isEmpty()) return@mutate
             val history = history(pageId)
-            val selectedPoints =
+            val selectedPoints = withContext(Dispatchers.Default) {
                 history.current.strokes
                     .filter { it.id in selectedIds }
                     .flatMap { it.toStrokePath().points }
+            }
             if (selectedPoints.isEmpty()) return@mutate
             val page = requireNotNull(state.value.pages.firstOrNull { it.id == pageId })
             val dx =
@@ -984,11 +1000,13 @@ internal class EditorViewModel(
                     page.heightPoints - selectedPoints.maxOf { it.y },
                 )
             if (dx == 0f && dy == 0f) return@mutate
-            val moved =
+            val moved = withContext(Dispatchers.Default) {
                 history.current.strokes.map { stroke ->
                     if (stroke.id in selectedIds) stroke.translated(dx, dy) else stroke
                 }
+            }
             repository.replaceStrokes(pageId, moved)
+            saved = true
             history.push(history.current.copy(strokes = moved))
             updateHistoryControls(history)
         }
@@ -2494,7 +2512,6 @@ internal class EditorViewModel(
     private companion object {
         const val TAG = "EditorViewModel"
         const val DEFAULT_CHAPTER_COLOR = 0xFF3156D9.toInt()
-        const val ERASER_RADIUS = 16f
         const val PAGE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
         const val PAGE_HISTORY_MAX_PAGES = 4
         const val SMART_SHAPE_PREVIEW_MS = 900L

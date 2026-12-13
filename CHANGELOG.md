@@ -2,6 +2,15 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.10.5] - 2026-12-13
+
+### Fixed
+
+* Keep the eraser small on screen as you zoom in. A circle shows its reach for both eraser modes.
+* Select a stroke only when more than half of its points are inside the lasso. Show one outline around the selection.
+* Move selected handwriting with your finger or pen on a zoomed page. The preview follows the drag and stays in place while the change is saved.
+* Reuse unchanged ink when the page updates and skip detailed erasing work on distant strokes.
+
 ## [0.10.4] - 2026-12-12
 
 ### Fixed

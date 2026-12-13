@@ -18,8 +18,9 @@ class StrokeHitTestTest {
     fun lassoSelectsStrokeWithMajorityInside() {
         val inside = StrokePath("inside", listOf(CanvasPoint(2f, 2f), CanvasPoint(8f, 8f)))
         val outside = StrokePath("outside", listOf(CanvasPoint(12f, 2f), CanvasPoint(14f, 8f)))
+        val neighbor = StrokePath("neighbor", listOf(CanvasPoint(9f, 4f), CanvasPoint(24f, 4f)))
 
-        assertEquals(setOf("inside"), selectStrokes(square, listOf(inside, outside)))
+        assertEquals(setOf("inside"), selectStrokes(square, listOf(inside, outside, neighbor)))
     }
 
     @Test

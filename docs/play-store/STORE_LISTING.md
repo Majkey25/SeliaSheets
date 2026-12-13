@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-Fixed a problem where a delayed autosave could bring back text you just deleted. Word export now skips drawings and images when reading your notebook. Before permanently deleting a notebook, SeliaSheets checks that it still matches the one you selected in Trash.
+Zoom in to erase small handwriting more precisely. A circle shows where the eraser will act. Lasso selections now have one outline and follow your finger or pen as you drag. Selecting and erasing handwriting is faster on crowded pages.

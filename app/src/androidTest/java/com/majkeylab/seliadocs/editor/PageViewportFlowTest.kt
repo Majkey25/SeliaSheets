@@ -695,7 +695,7 @@ class PageViewportFlowTest {
 
     @Test
     fun rootEraserAfterPinchReturnsVisiblePaperPoint() {
-        val erased = AtomicReference<List<CanvasPoint>>()
+        val erased = AtomicReference<EraserGesture>()
         renderPage(EditorTool.ERASER, onEraseFinished = erased::set)
         pinchToMaximumZoom()
         val rootPoint = visiblePaperPoint(xFraction = 0.45f, yFraction = 0.48f)
@@ -711,7 +711,10 @@ class PageViewportFlowTest {
         }
         compose.waitUntil(10_000) { erased.get() != null }
 
-        val last = requireNotNull(erased.get()).last()
+        val gesture = requireNotNull(erased.get())
+        val last = gesture.points.last()
+        val paper = compose.onNodeWithTag("page-paper").fetchSemanticsNode()
+        assertEquals(6f * compose.activity.resources.displayMetrics.density, gesture.radius * paper.size.width / 595f, 0.1f)
         assertEquals(595f * 0.45f, last.x, 4f)
         assertEquals(842f * 0.48f, last.y, 4f)
     }
@@ -922,11 +925,86 @@ class PageViewportFlowTest {
     }
 
     @Test
+    fun zoomedFingerDragMovesSmallInkByFullDistanceWithoutPanning() {
+        val moves = mutableListOf<InkMove>()
+        var revision by mutableStateOf(1L)
+        renderSelectedInk(
+            stroke = strokeEntity(290f, 417f, 305f, 425f),
+            initialViewport = PageViewport(3f),
+            revision = { revision },
+            onMove = moves::add,
+        )
+        val start = screenPaperPoint(0.5f, 0.5f)
+        val size = screenPaperPoint(1f, 1f) - screenPaperPoint(0f, 0f)
+        val body = compose.onNodeWithTag("ink-move-handle")
+        val original = body.fetchSemanticsNode().boundsInRoot.center
+        val delta = Offset(100f, 50f)
+        body.performTouchInput {
+            down(center)
+            moveBy(delta / 2f)
+        }
+        compose.runOnIdle { revision++ }
+        compose.waitForIdle()
+        body.performTouchInput { moveBy(delta / 2f) }
+        compose.waitForIdle()
+        val preview = body.fetchSemanticsNode().boundsInRoot.center
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        compose.waitUntil(3_000) {
+            val bitmap = requireNotNull(automation.takeScreenshot())
+            try {
+                fun isInk(point: Offset) =
+                    android.graphics.Color.red(bitmap.getPixel(point.x.roundToInt(), point.y.roundToInt())) < 100
+                isInk(start + delta) && !isInk(start)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        body.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(start, screenPaperPoint(0.5f, 0.5f))
+        assertEquals(1, moves.size)
+        assertEquals(delta.x * 595f / size.x, moves.single().delta.x, 0.5f)
+        assertEquals(delta.y * 842f / size.y, moves.single().delta.y, 0.5f)
+        assertEquals(original.x + delta.x, preview.x, 1f)
+        assertEquals(original.y + delta.y, preview.y, 1f)
+        assertEquals(preview, body.fetchSemanticsNode().boundsInRoot.center)
+        compose.runOnIdle { moves.single().onRejected() }
+        assertEquals(original, body.fetchSemanticsNode().boundsInRoot.center)
+    }
+
+    @Test
+    fun cancelAndPinchReleaseInkWithoutMovingIt() {
+        val moves = mutableListOf<InkMove>()
+        renderSelectedInk(onMove = moves::add)
+        val body = compose.onNodeWithTag("ink-move-handle")
+        val original = body.fetchSemanticsNode().boundsInRoot.center
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 20f))
+            cancel()
+        }
+        compose.waitForIdle()
+        assertEquals(original, body.fetchSemanticsNode().boundsInRoot.center)
+        body.performTouchInput {
+            down(0, center)
+            down(1, center + Offset(40f, 0f))
+            updatePointerTo(0, center - Offset(30f, 0f))
+            updatePointerTo(1, center + Offset(70f, 0f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertTrue(moves.isEmpty())
+        assertTrue(zoomDescription(compose.onNodeWithTag("page-viewport")).removePrefix("Zoom ").removeSuffix("%").toInt() > 100)
+    }
+
+    @Test
     fun selectedInkBodyMovesWithARegularStylus() {
         val moved = AtomicReference<CanvasPoint>()
         val moves = AtomicInteger()
-        renderSelectedInk(onMoveSelection = {
-            moved.set(it)
+        renderSelectedInk(onMove = {
+            moved.set(it.delta)
             moves.incrementAndGet()
         })
         val body = compose.onNodeWithTag("ink-move-handle").fetchSemanticsNode().boundsInRoot.center
@@ -1318,7 +1396,7 @@ class PageViewportFlowTest {
                 onPreviousPage = {},
                 onNextPage = onNextPage,
                 onStrokeFinished = { _, stroke -> onStrokeFinished(stroke) },
-                onEraseFinished = { _, points -> onEraseFinished(points) },
+                onEraseFinished = { _, gesture -> onEraseFinished(gesture.points) },
                 onSelectContent = { _, points -> onSelectContent(points) },
                 onMoveSelection = { _, _ -> },
                 onPageTextChanged = { _, _ -> },
@@ -1331,13 +1409,17 @@ class PageViewportFlowTest {
     }
 
     private fun renderSelectedInk(
+        stroke: StrokeEntity = strokeEntity(),
+        initialViewport: PageViewport = PageViewport(),
+        revision: () -> Long = { 0L },
         onEraseFinished: (List<CanvasPoint>) -> Unit = {},
         onCommit: (InkSelectionTransform) -> Unit = {},
-        onMoveSelection: (CanvasPoint) -> Unit = {},
+        onMove: (InkMove) -> Unit = {},
     ) {
-        val stroke = strokeEntity()
         compose.setContent {
             PageCanvas(
+                initialViewport = initialViewport,
+                pageContentRevision = revision(),
                 page = PageEntity("page", "notebook", 0, PaperTemplate.RULED.name, 595, 842),
                 pageNumber = 1,
                 pageCount = 1,
@@ -1354,9 +1436,9 @@ class PageViewportFlowTest {
                 onPreviousPage = {},
                 onNextPage = {},
                 onStrokeFinished = { _, _ -> },
-                onEraseFinished = { _, points -> onEraseFinished(points) },
+                onEraseFinished = { _, gesture -> onEraseFinished(gesture.points) },
                 onSelectContent = { _, _ -> },
-                onMoveSelection = { _, delta -> onMoveSelection(delta) },
+                onMoveSelection = { _, move -> onMove(move) },
                 onPageTextChanged = { _, _ -> },
                 onCommitElementTransform = {},
                 onCommitInkTransform = onCommit,
@@ -1414,7 +1496,7 @@ class PageViewportFlowTest {
         fingerDrawing: Boolean = false,
         onStrokeFinished: (Stroke) -> Unit = {},
         onLassoFinished: (List<CanvasPoint>) -> Unit = {},
-        onEraseFinished: (List<CanvasPoint>) -> Unit = {},
+        onEraseFinished: (EraserGesture) -> Unit = {},
         modifier: Modifier = Modifier,
     ) {
         compose.setContent {
@@ -1536,11 +1618,11 @@ class PageViewportFlowTest {
             resultText = null,
         )
 
-    private fun strokeEntity(): StrokeEntity {
+    private fun strokeEntity(x1: Float = 180f, y1: Float = 220f, x2: Float = 280f, y2: Float = 280f): StrokeEntity {
         val inputs =
             MutableStrokeInputBatch().apply {
-                add(InputToolType.STYLUS, 180f, 220f, 0L, 0.01f, 0.5f, 0f, 0f)
-                add(InputToolType.STYLUS, 280f, 280f, 16L, 0.01f, 0.5f, 0f, 0f)
+                add(InputToolType.STYLUS, x1, y1, 0L, 0.01f, 0.5f, 0f, 0f)
+                add(InputToolType.STYLUS, x2, y2, 16L, 0.01f, 0.5f, 0f, 0f)
             }
         val encoded =
             InkCodec.encode(

@@ -37,6 +37,20 @@ class InkSelectionOverlayTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun pageInkReusesOnlyUnchangedStrokesAcrossReloads() {
+        val cache = PageInkCache()
+        val a = strokeEntity("a", 15f, 10f, 30f, 40f)
+        val b = strokeEntity("b", 50f, 50f, 70f, 70f)
+        val original = cache.decode(listOf(a, b))
+        val moved = cache.decode(listOf(b.translated(5f, 0f), a.copy(inputs = a.inputs.copyOf())))
+        assertTrue(original.first() === moved.last())
+        assertEquals(55f, moved.first().inputs[0].x, 0.01f)
+        val recolored = cache.decode(listOf(a.copy(colorArgb = 0xFFCC2200.toInt())))
+        assertEquals(0xFFCC2200.toInt(), recolored.single().brush.colorIntArgb)
+        assertTrue(cache.decode(emptyList()).isEmpty())
+    }
+
+    @Test
     fun boundsIncludeOnlySelectedInkAndHalfBrushWidth() {
         val selected = strokeEntity("selected", 10f, 20f, 30f, 40f, size = 4f)
         val ignored = strokeEntity("ignored", 300f, 400f, 320f, 420f, size = 20f)

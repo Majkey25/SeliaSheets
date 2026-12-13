@@ -181,7 +181,7 @@ class StylusRoutingTest {
                         committed.countDown()
                     }
                     override fun onStrokeCanceled(pointerId: Int) = Unit
-                    override fun onEraseFinished(points: List<CanvasPoint>) {
+                    override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
                         erased += points
                         order += "erase"
                         committed.countDown()
@@ -611,7 +611,7 @@ class StylusRoutingTest {
                             committed.countDown()
                         }
                         override fun onStrokeCanceled(pointerId: Int) = Unit
-                        override fun onEraseFinished(points: List<CanvasPoint>) {
+                        override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
                             order += "erase"
                             erased += points
                             committed.countDown()
@@ -1254,7 +1254,7 @@ class StylusRoutingTest {
 
                         override fun onStrokeCanceled(pointerId: Int) = Unit
 
-                        override fun onEraseFinished(points: List<CanvasPoint>) {
+                        override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
                             if (points.isNotEmpty()) erased.countDown()
                         }
                     }
@@ -1304,7 +1304,7 @@ class StylusRoutingTest {
 
                         override fun onStrokeCanceled(pointerId: Int) = Unit
 
-                        override fun onEraseFinished(points: List<CanvasPoint>) {
+                        override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
                             if (points.isNotEmpty()) erased.countDown()
                         }
                     }
@@ -1532,7 +1532,7 @@ class StylusRoutingTest {
                             canceled += pointerId
                         }
 
-                        override fun onEraseFinished(points: List<CanvasPoint>) {
+                        override fun onEraseFinished(points: List<CanvasPoint>, radius: Float) {
                             erased += points
                         }
 

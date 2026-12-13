@@ -34,27 +34,26 @@ internal data class EncodedStroke(
 
 internal object InkCodec {
     fun encode(stroke: Stroke): EncodedStroke {
-        val bytes =
-            ByteArrayOutputStream().use { output ->
-                stroke.inputs.encode(output)
-                output.toByteArray()
-            }
         return EncodedStroke(
             brushKind = brushKind(stroke.brush),
             colorArgb = stroke.brush.colorIntArgb,
             size = stroke.brush.size,
             epsilon = stroke.brush.epsilon,
-            inputs = bytes,
+            inputs = encodeInputs(stroke.inputs),
         )
     }
 
-    fun decode(value: EncodedStroke): Stroke {
-        val inputs =
-            ByteArrayInputStream(value.inputs).use { input ->
-                StrokeInputBatch.decode(input)
-            }
-        return Stroke(createBrush(value.brushKind, value.colorArgb, value.size, value.epsilon), inputs)
-    }
+    fun decode(value: EncodedStroke): Stroke =
+        Stroke(createBrush(value.brushKind, value.colorArgb, value.size, value.epsilon), decodeInputs(value.inputs))
+
+    fun decodeInputs(bytes: ByteArray): StrokeInputBatch =
+        ByteArrayInputStream(bytes).use { StrokeInputBatch.decode(it) }
+
+    fun encodeInputs(inputs: StrokeInputBatch): ByteArray =
+        ByteArrayOutputStream().use { output ->
+            inputs.encode(output)
+            output.toByteArray()
+        }
 
     fun createBrush(
         kind: BrushKind,
@@ -94,17 +93,42 @@ internal fun StrokeEntity.toInkStroke(): Stroke =
         ),
     )
 
+internal fun StrokeEntity.hasSameInk(other: StrokeEntity): Boolean =
+    brushKind == other.brushKind && colorArgb == other.colorArgb && size == other.size &&
+        epsilon == other.epsilon && inputs.contentEquals(other.inputs)
+
+// Room returns new byte arrays even for untouched ink. Retain only the current page's strokes.
+internal class PageInkCache {
+    private var previous = emptyMap<String, Pair<StrokeEntity, Stroke>>()
+
+    fun decode(strokes: List<StrokeEntity>): List<Stroke> {
+        val next = HashMap<String, Pair<StrokeEntity, Stroke>>(strokes.size)
+        val decoded = strokes.map { stroke ->
+            val cached = previous[stroke.id]?.takeIf { it.first.hasSameInk(stroke) }
+            val entry = cached ?: (stroke to stroke.toInkStroke())
+            next[stroke.id] = entry
+            entry.second
+        }
+        previous = next
+        return decoded
+    }
+}
+
 internal fun StrokeEntity.toStrokePath(): StrokePath {
-    val batch = toInkStroke().inputs
-    return StrokePath(id, (0 until batch.size).map { index -> CanvasPoint(batch[index].x, batch[index].y) })
+    val batch = InkCodec.decodeInputs(inputs)
+    val input = StrokeInput()
+    return StrokePath(id, List(batch.size) { index ->
+        batch.populate(index, input)
+        CanvasPoint(input.x, input.y)
+    })
 }
 
 internal fun StrokeEntity.translated(dx: Float, dy: Float): StrokeEntity {
-    val stroke = toInkStroke()
+    val batch = InkCodec.decodeInputs(inputs)
     val movedInputs =
         MutableStrokeInputBatch().apply {
-            repeat(stroke.inputs.size) { index ->
-                val input = stroke.inputs[index]
+            repeat(batch.size) { index ->
+                val input = batch[index]
                 add(
                     input.toolType,
                     input.x + dx,
@@ -117,8 +141,7 @@ internal fun StrokeEntity.translated(dx: Float, dy: Float): StrokeEntity {
                 )
             }
         }
-    val encoded = InkCodec.encode(Stroke(stroke.brush, movedInputs))
-    return copy(inputs = encoded.inputs)
+    return copy(inputs = InkCodec.encodeInputs(movedInputs))
 }
 
 internal fun StrokeEntity.transformed(
@@ -247,8 +270,26 @@ internal fun StrokeEntity.eraseSegments(
 ): List<StrokeEntity> {
     require(radius > 0f)
     if (eraser.isEmpty()) return listOf(this)
-    val stroke = toInkStroke()
-    val samples = denseSamples(stroke, (radius / 2f).coerceIn(2f, 8f))
+    val batch = InkCodec.decodeInputs(inputs)
+    val left = eraser.minOf(CanvasPoint::x) - radius
+    val right = eraser.maxOf(CanvasPoint::x) + radius
+    val top = eraser.minOf(CanvasPoint::y) - radius
+    val bottom = eraser.maxOf(CanvasPoint::y) + radius
+    val input = StrokeInput()
+    var before = true
+    var after = true
+    var above = true
+    var below = true
+    for (index in 0 until batch.size) {
+        batch.populate(index, input)
+        before = before && input.x < left
+        after = after && input.x > right
+        above = above && input.y < top
+        below = below && input.y > bottom
+        if (!before && !after && !above && !below) break
+    }
+    if (before || after || above || below) return listOf(this)
+    val samples = denseSamples(batch, (radius / 2f).coerceAtMost(8f))
     val erased =
         samples.map { sample ->
             val point = CanvasPoint(sample.x, sample.y)
@@ -282,8 +323,7 @@ internal fun StrokeEntity.eraseSegments(
                         )
                     }
                 }
-            val encoded = InkCodec.encode(Stroke(stroke.brush, inputs))
-            copy(id = idFactory(), inputs = encoded.inputs)
+            copy(id = idFactory(), inputs = InkCodec.encodeInputs(inputs))
         }
 }
 
@@ -298,23 +338,22 @@ private data class InkSample(
     val orientationRadians: Float,
 )
 
-private fun denseSamples(stroke: Stroke, spacing: Float): List<InkSample> {
-    if (stroke.inputs.size == 0) return emptyList()
-    require(stroke.inputs.size <= MAX_DENSE_SAMPLES) { "Stroke is too dense for segment erasing" }
+private fun denseSamples(inputs: StrokeInputBatch, spacing: Float): List<InkSample> {
+    if (inputs.size == 0) return emptyList()
+    require(inputs.size <= MAX_DENSE_SAMPLES) { "Stroke is too dense for segment erasing" }
     val lengths =
-        (0 until stroke.inputs.size - 1).map { index ->
-            hypot(
-                stroke.inputs[index + 1].x - stroke.inputs[index].x,
-                stroke.inputs[index + 1].y - stroke.inputs[index].y,
-            )
+        (0 until inputs.size - 1).map { index ->
+            val start = inputs[index]
+            val end = inputs[index + 1]
+            hypot(end.x - start.x, end.y - start.y)
         }
-    val additionalBudget = (MAX_DENSE_SAMPLES - stroke.inputs.size).coerceAtLeast(1)
+    val additionalBudget = (MAX_DENSE_SAMPLES - inputs.size).coerceAtLeast(1)
     val effectiveSpacing = max(spacing, lengths.sum() / additionalBudget)
-    val samples = mutableListOf(stroke.inputs[0].toSample())
-    repeat(stroke.inputs.size - 1) { index ->
-        val start = stroke.inputs[index]
-        val end = stroke.inputs[index + 1]
-        val remainingSegments = stroke.inputs.size - 2 - index
+    val samples = mutableListOf(inputs[0].toSample())
+    repeat(inputs.size - 1) { index ->
+        val start = inputs[index]
+        val end = inputs[index + 1]
+        val remainingSegments = inputs.size - 2 - index
         val maxSteps = (MAX_DENSE_SAMPLES - samples.size - remainingSegments).coerceAtLeast(1)
         val steps = ceil(lengths[index] / effectiveSpacing).toInt().coerceIn(1, minOf(4_096, maxSteps))
         repeat(steps) { step ->
