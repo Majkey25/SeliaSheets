@@ -45,6 +45,21 @@ Google Play distribution depends on its review and testing track. The GitHub APK
 - No first-party account, ads, analytics, telemetry, or cloud sync.
 - Optional on-device handwriting recognition for simple single-line arithmetic after an explicit Google model download.
 
+## Send a handout or move your notes?
+
+A classmate who only needs to read a worksheet can use a PDF. To keep moving ink strokes or editing typed text on another device, create a `.seliasheets` backup.
+
+```mermaid
+flowchart TD
+    Notes["Notebook pages"] --> PDF["Flattened PDF"]
+    Notes --> Archive["Editable backup"]
+    Archive --> Validate["Validate in staging"]
+    Validate --> Merge["Merge with local notebooks"]
+    Validate --> Replace["Prepare rollback and replace"]
+```
+
+A PDF includes the visible page, including its background. The backup retains editable objects and imported PDF sources. Check [BackupValidator](app/src/main/java/com/majkeylab/seliadocs/backup/BackupValidator.kt) for rejected files and [BackupImporter](app/src/main/java/com/majkeylab/seliadocs/backup/BackupImporter.kt) for restore behavior.
+
 ## Screenshots
 
 | Phone editor | Settings |
