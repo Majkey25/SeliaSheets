@@ -228,7 +228,7 @@
     <string name="offline_disclosure">SeliaSheets works without an account. Notes remain on this device unless you explicitly export them.</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="source_code">Source code</string>
-    <string name="third_party_notices">Built with Jetpack Compose, Room, DataStore, and AndroidX Ink. Apache-2.0 project license.</string>
+    <string name="third_party_notices">Built with Jetpack Compose, Room, DataStore, and AndroidX Ink. The original app code is licensed under MIT.</string>
     <string name="support_app">Support this app → Buy Me a Coffee</string>
     <string name="support_notice">Thank you for supporting this app. This opens Buy Me a Coffee.</string>
     <string name="setting_value">%1$s: %2$d</string>

@@ -3,7 +3,7 @@
 [![Android CI](https://github.com/Majkey25/SeliaSheets/actions/workflows/android.yml/badge.svg)](https://github.com/Majkey25/SeliaSheets/actions/workflows/android.yml)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
 [![Release](https://img.shields.io/github/v/release/Majkey25/SeliaSheets?include_prereleases)](https://github.com/Majkey25/SeliaSheets/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <p align="center">
   <img src="branding/seliasheets-android-icon-preview.png" width="220" alt="SeliaSheets notebook and stylus icon">
@@ -112,4 +112,6 @@ For bugs and feature requests, use [GitHub Issues](https://github.com/Majkey25/S
 
 ## License
 
-Copyright © 2026 Majkey25. Licensed under the [Apache License 2.0](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Original source code is available under the [MIT License](LICENSE). Third-party components retain their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+[Earlier copies](https://github.com/Majkey25/SeliaSheets/tree/9cf244aa5464a7df981181b7323a577883c38c7e) distributed under the [Apache License 2.0](LICENSES/Apache-2.0.txt) retain that grant.
