@@ -138,7 +138,7 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
-    debugImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1") {
+    debugImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0") {
         because("Room migration tests need the serialization 1.8 ABI in the target APK")
     }
 }
