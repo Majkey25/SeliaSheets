@@ -102,7 +102,7 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-val inkVersion = "1.1.0-alpha11"
+val inkVersion = "1.1.0-alpha12"
 
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
