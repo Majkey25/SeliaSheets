@@ -395,16 +395,18 @@ class EditorCompactUiTest {
         inputToolType: Int = MotionEvent.TOOL_TYPE_STYLUS,
         action: (InkCanvasView) -> Unit,
     ) {
-        rule.runOnUiThread {
-            fun findCanvas(view: View): InkCanvasView? {
-                if (view is InkCanvasView) return view
-                if (view is ViewGroup) {
-                    repeat(view.childCount) { index ->
-                        findCanvas(view.getChildAt(index))?.let { return it }
-                    }
+        fun findCanvas(view: View): InkCanvasView? {
+            if (view is InkCanvasView) return view
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index ->
+                    findCanvas(view.getChildAt(index))?.let { return it }
                 }
-                return null
             }
+            return null
+        }
+        // A page that is still loading takes no ink.
+        rule.waitUntil(5_000) { rule.runOnIdle { findCanvas(rule.activity.window.decorView)?.isEnabled == true } }
+        rule.runOnUiThread {
             val canvas = requireNotNull(findCanvas(rule.activity.window.decorView))
             assertEquals(expectedTool, canvas.tool)
             val time = android.os.SystemClock.uptimeMillis()
