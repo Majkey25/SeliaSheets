@@ -1,6 +1,8 @@
 package com.majkeylab.seliadocs.editor
 
 import java.math.BigDecimal
+import java.math.MathContext
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -8,6 +10,11 @@ import kotlin.math.sqrt
 
 private const val MAX_EXPRESSION_LENGTH = 256
 private const val MAX_PARSE_DEPTH = 64
+// Binary fractions are exact to 15 decimal digits, so 0.1 + 0.2 shows 0.3 and long whole numbers stay intact.
+private val RESULT_PRECISION = MathContext(15)
+private const val MAX_EXACT_WHOLE_NUMBER = 9_007_199_254_740_992.0
+// "1,000" is a thousand in one country and one in another, so it gets no answer. "0,125" has one meaning.
+private val AMBIGUOUS_COMMA = Regex("[1-9]\\d{0,2},\\d{3}")
 
 internal fun evaluateExpression(
     source: String,
@@ -19,10 +26,14 @@ internal fun evaluateExpression(
         Parser(expression, variables.mapKeys { it.key.lowercase() }).parse().also { require(it.isFinite()) }
     }
 
-internal fun formatMathResult(value: Double): String {
+/** Pass the [source] expression to answer with the decimal separator it uses. */
+internal fun formatMathResult(value: Double, source: String = ""): String {
     require(value.isFinite())
     if (value == 0.0) return "0"
-    return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+    val exact = BigDecimal.valueOf(value)
+    val isExactWhole = value % 1.0 == 0.0 && abs(value) <= MAX_EXACT_WHOLE_NUMBER
+    val result = (if (isExactWhole) exact else exact.round(RESULT_PRECISION)).stripTrailingZeros().toPlainString()
+    return if (',' in source) result.replace('.', ',') else result
 }
 
 internal fun completeTrailingMath(text: String): String {
@@ -30,9 +41,12 @@ internal fun completeTrailingMath(text: String): String {
     if (equationEnd == 0) return text
     val expressionStart = text.lastIndexOf('\n', equationEnd - 1) + 1
     val expression = text.substring(expressionStart, equationEnd)
-    val value = evaluateExpression(expression, mathVariablesFromText(text.substring(0, expressionStart))).getOrNull()
-        ?: return text
-    return text.substring(0, equationEnd) + formatMathResult(value) + text.substring(equationEnd)
+    val variables = mathVariablesFromText(text.substring(0, expressionStart))
+    // "E=" starts a formula. Only a name the page defined asks for its value.
+    val name = expression.dropLast(1).trim().lowercase()
+    if (name.isIdentifier() && name !in variables) return text
+    val value = evaluateExpression(expression, variables).getOrNull() ?: return text
+    return text.substring(0, equationEnd) + formatMathResult(value, expression) + text.substring(equationEnd)
 }
 
 internal fun mathVariablesFromText(text: String): Map<String, Double> {
@@ -147,10 +161,10 @@ private class Parser(
                 else -> error("Unsupported function")
             }
         }
-        return when (name) {
+        return variables[name] ?: when (name) {
             "pi" -> Math.PI
             "e" -> Math.E
-            else -> requireNotNull(variables[name])
+            else -> error("Unknown name")
         }
     }
 
@@ -166,7 +180,7 @@ private class Parser(
                     digitSeen = true
                     index++
                 }
-                character == '.' && !dotSeen -> {
+                (character == '.' || character == ',') && !dotSeen -> {
                     dotSeen = true
                     index++
                 }
@@ -174,7 +188,9 @@ private class Parser(
             }
         }
         require(digitSeen)
-        return source.substring(start, index).toDouble()
+        val number = source.substring(start, index)
+        require(!AMBIGUOUS_COMMA.matches(number))
+        return number.replace(',', '.').toDouble()
     }
 
     private fun match(expected: Char): Boolean {

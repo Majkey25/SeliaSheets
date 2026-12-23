@@ -2,6 +2,37 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.11.0] - 2026-12-23
+
+### Added
+
+* Redraw the visible part of a zoomed PDF page at screen resolution, so small print stays readable while you annotate.
+
+### Changed
+
+* Prepare handwriting in the background and load the previous and next page ahead of time, so turning a crowded page no longer freezes the app.
+* Draw finished handwriting from one graphics layer. Pinching, panning, and adding a stroke no longer redraw every stroke on the page.
+* Save only the strokes that changed. Writing or erasing on a full page no longer reads or rewrites the whole page.
+* Keep the PDF renderer ready between pages of the same document and pass its pixels without a PNG round trip. PDF pages, thumbnails, and search start faster.
+* Prepare page thumbnails in the background, so scrolling Contents stays smooth.
+* Compile the app's own code when it is installed instead of after days of use.
+* Update AndroidX Ink to 1.1.0-alpha14.
+
+### Fixed
+
+* Keep up to 100 Undo steps on crowded pages. Each step used to store a full copy of the page, so a full page could keep only a few.
+* Keep the first pen stroke when the pen lands while your fingers still zoom or move the page, and put it under the pen.
+* Delete selections of more than 999 strokes on Android 10 and 11.
+* Keep resized or rotated handwriting in its new place while the change is saved.
+* Restore backups of large libraries and pages with many photos. The app could create such a backup and then refuse to restore it.
+* Restore backups that contain a line or arrow next to a page edge, or page text that is longer in this device's font.
+* Shorten or export page text that no longer fits after moving to a device with another font.
+* Import Word files that have page numbers in the header or footer.
+* Export photos to PDF with twice the detail. Notebooks with hundreds of photos keep the previous detail to save memory.
+* Leave `E=` and `pi=` alone while you write a formula, use your own value for `e`, accept a decimal comma, and stop showing rounding noise such as 0.30000000000000004.
+* Show the current number of notebooks and pages on the Backup screen.
+* Keep a new notebook form or rename dialog open when the device rotates.
+
 ## [0.10.5] - 2026-12-13
 
 ### Fixed

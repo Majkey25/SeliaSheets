@@ -106,7 +106,7 @@ class PdfTextSelectionBackendTest {
         val (outputReader, outputWriter) = ParcelFileDescriptor.createPipe()
         try {
             withBoundPdfSandbox(context, file) { service ->
-                val result = service.renderPage(sourceReader, 0, 0, 1, outputWriter)
+                val result = service.renderPage(sourceReader, 0, 0, 1, 0, 0, 0, 1, outputWriter)
                 assertFalse(result.getBoolean(PdfProtocol.SUCCESS))
                 assertEquals(PdfProtocol.ERROR_LIMIT, result.getString(PdfProtocol.ERROR))
                 assertPipeReaderClosed(sourceReader, sourceWriter)

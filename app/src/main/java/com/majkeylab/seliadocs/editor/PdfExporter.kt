@@ -39,7 +39,19 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 private const val MAX_IMAGE_DECODE_DIMENSION = 4_096
+// Page units are 1/72 inch. Two pixels per unit keep at least 144 dpi, enough to read a photographed whiteboard.
+private const val EXPORT_PIXELS_PER_POINT = 2f
 private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
+// PdfDocument holds every drawn photo until the file is written. This keeps them within 256 MB together.
+private const val MAX_DOCUMENT_IMAGE_PIXELS = 64L * 1_024 * 1_024
+
+/** Shares the photo budget of a document, but never drops below one pixel per page unit. */
+internal fun exportImagePixels(imageCount: Int, widthPoints: Float, heightPoints: Float): Long =
+    maxOf(
+        MAX_DOCUMENT_IMAGE_PIXELS / imageCount.coerceAtLeast(1),
+        // Decoding halves the size at each step, so four times the wanted pixels is the smallest safe limit.
+        4L * ceil(widthPoints).toLong().coerceAtLeast(1L) * ceil(heightPoints).toLong().coerceAtLeast(1L),
+    )
 
 internal fun imageSampleSize(width: Int, height: Int, targetWidth: Int, targetHeight: Int, maxPixels: Long = MAX_IMAGE_DECODE_PIXELS): Int {
     require(width > 0 && height > 0 && targetWidth > 0 && targetHeight > 0 && maxPixels > 0)
@@ -141,6 +153,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val strokesByPage = content.strokes.groupBy { it.pageId }
         val elementsByPage = content.elements.groupBy { it.pageId }
         val blocksByPage = content.blocks.groupBy { it.pageId }
+        val imageCount = content.elements.count { it.kind == ElementKind.IMAGE.name }
         val document = PdfDocument()
         var documentFailure: Throwable? = null
         try {
@@ -170,6 +183,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                         elementsByPage[page.id].orEmpty(),
                         blocksByPage[page.id].orEmpty(),
                         background,
+                        imageCount,
                     )
                 } catch (failure: Throwable) {
                     pageFailure = failure
@@ -204,6 +218,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         elements: List<ElementEntity>,
         blocks: List<BlockEntity>,
         pdfBackground: android.graphics.Bitmap?,
+        documentImageCount: Int = 1,
     ) {
         canvas.drawColor(Color.rgb(255, 254, 250))
         drawPaper(canvas, page)
@@ -216,7 +231,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
             )
         }
         drawPageText(canvas, page, blocks)
-        elements.sortedBy(ElementEntity::zIndex).forEach { element -> drawElement(canvas, element) }
+        elements.sortedBy(ElementEntity::zIndex).forEach { element -> drawElement(canvas, element, documentImageCount) }
         val renderer = CanvasStrokeRenderer.create()
         strokes.sortedBy { it.zIndex }.forEach { stroke ->
             renderer.draw(canvas, stroke.toInkStroke(), Matrix())
@@ -227,11 +242,14 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val text = blocks.sortedBy(BlockEntity::orderIndex).joinToString("\n") { it.text.orEmpty() }
         if (text.isEmpty()) return
         val layout = pageTextLayout(text, page.widthPoints)
-        require(layout.height <= page.heightPoints - PAGE_TEXT_TOP - PAGE_TEXT_BOTTOM) {
-            "Page text exceeds printable area"
-        }
+        val available = (page.heightPoints - PAGE_TEXT_TOP - PAGE_TEXT_BOTTOM).coerceAtLeast(1)
         val saved = canvas.save()
         canvas.translate(PAGE_TEXT_MARGIN.toFloat(), PAGE_TEXT_TOP.toFloat())
+        if (layout.height > available) {
+            // Another device's font can need more lines. Smaller text keeps every line in the export.
+            val scale = available.toFloat() / layout.height
+            canvas.scale(scale, scale)
+        }
         layout.draw(canvas)
         canvas.restoreToCount(saved)
     }
@@ -275,7 +293,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         }
     }
 
-    private fun drawElement(canvas: Canvas, element: ElementEntity) {
+    private fun drawElement(canvas: Canvas, element: ElementEntity, documentImageCount: Int) {
         val kind = runCatching { ElementKind.valueOf(element.kind) }.getOrNull() ?: return
         val saved = canvas.save()
         canvas.rotate(
@@ -286,7 +304,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         when (kind) {
             ElementKind.TEXT -> drawText(canvas, element.text.orEmpty(), element, 0f)
             ElementKind.MATH -> drawText(canvas, element.resultText.orEmpty(), element, 8f)
-            ElementKind.IMAGE -> drawImage(canvas, element)
+            ElementKind.IMAGE -> drawImage(canvas, element, documentImageCount)
             ElementKind.SHAPE -> drawShape(canvas, element)
             ElementKind.HIGHLIGHT, ElementKind.UNDERLINE, ElementKind.STRIKEOUT -> {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = element.colorArgb ?: 0x66FFD54F }
@@ -324,7 +342,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         canvas.restoreToCount(saved)
     }
 
-    private fun drawImage(canvas: Canvas, element: ElementEntity) {
+    private fun drawImage(canvas: Canvas, element: ElementEntity, documentImageCount: Int) {
         val id = element.assetId ?: return
         val file = assets.file(id)
         require(file.isFile) { "Image asset missing" }
@@ -333,12 +351,12 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Image asset is corrupt")
         val targetWidth =
             minOf(
-                ceil(element.width).toInt().coerceAtLeast(1),
+                ceil(element.width * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
                 MAX_IMAGE_DECODE_DIMENSION,
             )
         val targetHeight =
             minOf(
-                ceil(element.height).toInt().coerceAtLeast(1),
+                ceil(element.height * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
                 MAX_IMAGE_DECODE_DIMENSION,
             )
         val sample =
@@ -347,7 +365,10 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                 bounds.outHeight,
                 targetWidth,
                 targetHeight,
-                maxPixels = maxImageDecodePixels,
+                maxPixels = minOf(
+                    maxImageDecodePixels,
+                    exportImagePixels(documentImageCount, element.width, element.height),
+                ),
             )
         val bitmap = decodeOrientedImage(file, sample)
         try {

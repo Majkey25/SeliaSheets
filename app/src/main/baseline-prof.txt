@@ -1,0 +1,6 @@
+# Compile the app's own code at install time. Libraries such as Compose ship their own profiles.
+HSPLcom/majkeylab/seliadocs/**->**(**)**
+Lcom/majkeylab/seliadocs/**;
+# Ink ships no profile and runs on every stroke.
+HSPLandroidx/ink/**->**(**)**
+Landroidx/ink/**;

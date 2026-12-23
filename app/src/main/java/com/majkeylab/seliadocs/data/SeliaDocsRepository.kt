@@ -7,13 +7,18 @@ import com.majkeylab.seliadocs.editor.transform
 import com.majkeylab.seliadocs.documents.MAX_WORD_TEXT_PAGES
 import com.majkeylab.seliadocs.recognition.MAX_OCR_REGION_DATA_LENGTH
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private const val SEARCH_QUERY_MAX_LENGTH = 256
 private const val SEARCH_RESULT_LIMIT = 100
 private const val SEARCH_SNIPPET_LENGTH = 240
+// Android 10 and 11 accept at most 999 variables in one SQLite statement.
+private const val SQL_ID_BATCH = 500
 
 internal class SeliaDocsRepository(
     private val database: SeliaDocsDatabase,
@@ -22,6 +27,7 @@ internal class SeliaDocsRepository(
 ) {
     private val notebooks = database.notebookDao()
     private val pageContent = database.pageDao()
+    private val contentCache = PageContentCache()
 
     fun observeNotebooks(query: String = "", trash: Boolean = false): Flow<List<NotebookEntity>> =
         notebooks.observeNotebooks(query.trim(), trash)
@@ -48,13 +54,22 @@ internal class SeliaDocsRepository(
         pageContent.observeBlocks(pageId)
 
     fun observePageContent(pageId: String): Flow<PageContentSnapshot?> =
-        pageContent.observePageContent(pageId).map { snapshot ->
-            snapshot?.copy(
-                strokes = snapshot.strokes.sortedBy(StrokeEntity::zIndex),
-                elements = snapshot.elements.sortedBy(ElementEntity::zIndex),
-                blocks = snapshot.blocks.sortedBy(BlockEntity::orderIndex),
-            )
+        notebooks.observePage(pageId).distinctUntilChanged().map { page -> page?.let { getPageContent(it.id) } }
+
+    /**
+     * Reads the ink rows only when the page revision differs from the cached one. Pass [retain] = false for a
+     * one-off read, such as a preview, that must not push the open pages out of the cache.
+     */
+    suspend fun getPageContent(pageId: String, retain: Boolean = true): PageContentSnapshot? {
+        val page = notebooks.getPage(pageId) ?: return null
+        contentCache.current(page)?.let { return it }
+        val loaded = pageContent.getPageContent(pageId) ?: return null
+        return withContext(Dispatchers.Default) {
+            val content = loaded.canonical(contentCache.latest(pageId))
+            if (retain) contentCache.put(content)
+            content
         }
+    }
 
     suspend fun createNotebook(request: CreateNotebookRequest): String {
         val title = request.title.trim()
@@ -266,10 +281,13 @@ internal class SeliaDocsRepository(
         require(text.length <= PAGE_TEXT_MAX_LENGTH)
         database.withTransaction {
             val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            require(pageTextFits(text, page.widthPoints, page.heightPoints)) { "Page text exceeds printable area" }
             val blocks = pageContent.getBlocks(pageId)
             require(blocks.size <= 1) { "Paper page text must use one block" }
             val existing = blocks.firstOrNull()
+            // Text restored from a device with another font may already be too long. Shortening it must still work.
+            require(
+                pageTextFits(text, page.widthPoints, page.heightPoints) || text.length < existing?.text.orEmpty().length,
+            ) { "Page text exceeds printable area" }
             when {
                 text.isEmpty() -> pageContent.deleteBlocks(pageId)
                 existing == null ->
@@ -359,9 +377,8 @@ internal class SeliaDocsRepository(
 
     suspend fun addStroke(pageId: String, payload: StrokePayload): String {
         val id = idFactory()
-        database.withTransaction {
-            val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            pageContent.insertStroke(
+        editPage(pageId) { content ->
+            val stroke =
                 StrokeEntity(
                     id = id,
                     pageId = pageId,
@@ -371,30 +388,69 @@ internal class SeliaDocsRepository(
                     size = payload.size,
                     epsilon = payload.epsilon,
                     inputs = payload.inputs,
-                ),
-            )
-            touchPage(page)
+                )
+            pageContent.insertStroke(stroke)
+            content?.copy(strokes = content.strokes + stroke)
         }
         return id
     }
 
     suspend fun deleteStrokes(pageId: String, ids: Set<String>) {
         if (ids.isEmpty()) return
-        database.withTransaction {
-            val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            pageContent.deleteStrokes(pageId, ids)
-            touchPage(page)
+        editPage(pageId) { content ->
+            deleteStrokeRows(pageId, ids)
+            content?.copy(strokes = content.strokes.filterNot { it.id in ids })
         }
     }
 
     suspend fun replaceStrokes(pageId: String, strokes: List<StrokeEntity>) {
         require(strokes.all { it.pageId == pageId })
-        database.withTransaction {
-            val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            pageContent.deleteStrokes(pageId)
-            if (strokes.isNotEmpty()) pageContent.insertStrokes(strokes)
-            touchPage(page)
+        editPage(pageId) { content ->
+            writeStrokes(pageId, content?.strokes, strokes)
+            content?.copy(strokes = strokes.sortedWith(STROKE_ORDER))
         }
+    }
+
+    /**
+     * Commits one content edit. [edit] receives the current content when it is cached and returns the content
+     * it leaves behind, or null when the next reader must load it.
+     */
+    private suspend fun editPage(
+        pageId: String,
+        edit: suspend (PageContentSnapshot?) -> PageContentSnapshot?,
+    ) {
+        try {
+            database.withTransaction {
+                val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
+                val edited = edit(contentCache.current(page))
+                val committed = touchPage(page)
+                if (edited != null) contentCache.put(edited.copy(page = committed))
+            }
+        } catch (failure: Throwable) {
+            // A rolled-back revision number can be reused by the next edit.
+            contentCache.remove(pageId)
+            throw failure
+        }
+    }
+
+    private suspend fun deleteStrokeRows(pageId: String, ids: Collection<String>) {
+        ids.chunked(SQL_ID_BATCH).forEach { pageContent.deleteStrokes(pageId, it) }
+    }
+
+    /** Writes only the rows that differ from [previous]; without it the whole page is replaced. */
+    private suspend fun writeStrokes(pageId: String, previous: List<StrokeEntity>?, next: List<StrokeEntity>) {
+        if (previous == null) {
+            pageContent.deleteStrokes(pageId)
+            if (next.isNotEmpty()) pageContent.insertStrokes(next)
+            return
+        }
+        val stored = previous.associateBy(StrokeEntity::id)
+        val nextIds = next.mapTo(HashSet(next.size), StrokeEntity::id)
+        require(nextIds.size == next.size) { "Stroke IDs must be unique" }
+        val (existing, added) = next.partition { it.id in stored }
+        deleteStrokeRows(pageId, stored.keys.filterNot(nextIds::contains))
+        pageContent.updateStrokes(existing.filterNot { it.hasSameContent(stored.getValue(it.id)) })
+        pageContent.insertStrokes(added)
     }
 
     suspend fun addElement(pageId: String, draft: ElementDraft): String =
@@ -447,20 +503,19 @@ internal class SeliaDocsRepository(
         require(strokeIds.isNotEmpty())
         validateElement(draft)
         val id = idFactory()
-        database.withTransaction {
-            val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            val existingIds = pageContent.getStrokes(pageId).mapTo(mutableSetOf(), StrokeEntity::id)
-            require(existingIds.containsAll(strokeIds)) { "Stroke not found" }
-            pageContent.deleteStrokes(pageId, strokeIds)
-            pageContent.insertElement(
+        editPage(pageId) { content ->
+            val strokes = content?.strokes ?: pageContent.getStrokes(pageId)
+            require(strokes.mapTo(HashSet(), StrokeEntity::id).containsAll(strokeIds)) { "Stroke not found" }
+            deleteStrokeRows(pageId, strokeIds)
+            val element =
                 elementFromDraft(
                     id,
                     pageId,
                     (pageContent.getMaxElementZIndex(pageId) ?: -1) + 1,
                     draft,
-                ),
-            )
-            touchPage(page)
+                )
+            pageContent.insertElement(element)
+            content?.copy(strokes = strokes.filterNot { it.id in strokeIds }, elements = content.elements + element)
         }
         return id
     }
@@ -552,15 +607,21 @@ internal class SeliaDocsRepository(
                 blocks.all { it.pageId == pageId },
         )
         elements.forEach(::validateElement)
-        database.withTransaction {
-            val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            pageContent.deleteStrokes(pageId)
-            pageContent.deleteElements(pageId)
-            pageContent.deleteBlocks(pageId)
-            if (strokes.isNotEmpty()) pageContent.insertStrokes(strokes)
-            if (elements.isNotEmpty()) pageContent.insertElements(elements)
-            if (blocks.isNotEmpty()) pageContent.insertBlocks(blocks)
-            touchPage(page)
+        editPage(pageId) { content ->
+            writeStrokes(pageId, content?.strokes, strokes)
+            if (content?.elements != elements) {
+                pageContent.deleteElements(pageId)
+                pageContent.insertElements(elements)
+            }
+            if (content?.blocks != blocks) {
+                pageContent.deleteBlocks(pageId)
+                pageContent.insertBlocks(blocks)
+            }
+            content?.copy(
+                strokes = strokes.sortedWith(STROKE_ORDER),
+                elements = elements.sortedBy(ElementEntity::zIndex),
+                blocks = blocks.sortedBy(BlockEntity::orderIndex),
+            )
         }
     }
 
@@ -751,9 +812,11 @@ internal class SeliaDocsRepository(
         }
     }
 
-    private suspend fun touchPage(page: PageEntity) {
-        notebooks.updatePage(page.copy(updatedAt = nextRevision(page.updatedAt)))
+    private suspend fun touchPage(page: PageEntity): PageEntity {
+        val touched = page.copy(updatedAt = nextRevision(page.updatedAt))
+        notebooks.updatePage(touched)
         touch(requireNotNull(notebooks.getNotebook(page.notebookId)))
+        return touched
     }
 
     internal fun pageSize(orientation: PageOrientation): Pair<Int, Int> =

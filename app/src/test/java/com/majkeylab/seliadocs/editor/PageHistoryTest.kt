@@ -90,6 +90,29 @@ class PageHistoryTest {
     }
 
     @Test
+    fun partsSharedBetweenStatesAreChargedOnce() {
+        val shared = object : SharedWeight<List<String>> {
+            override fun parts(value: List<String>): List<Any> = value
+            override fun weight(part: Any): Int = (part as String).length
+        }
+        val history = PageHistory(emptyList<String>(), maxWeight = 100, shared = shared)
+        // One hundred characters in total, although the states together list far more.
+        val parts = List(50) { index -> "s$index".padEnd(2).take(2) + "" }.map { StringBuilder(it).toString() }
+        parts.indices.forEach { history.push(parts.take(it + 1)) }
+
+        repeat(50) { history.undo() }
+        assertEquals(emptyList<String>(), history.current)
+        repeat(50) { history.redo() }
+        assertEquals(parts, history.current)
+
+        history.push(parts + "new part over the budget")
+        assertEquals(parts.size + 1, history.current.size)
+        var steps = 0
+        while (history.undo() != null) steps++
+        assertEquals("Unshared parts must still count", true, steps < 50)
+    }
+
+    @Test
     fun undoAndRedoDoNotConsumeMoreWeight() {
         val history = PageHistory("", maxWeight = 8, weightOf = String::length)
         history.push("aaaa")

@@ -41,7 +41,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,12 +81,12 @@ internal fun CreateNotebookDialog(
     val titleState = rememberTextFieldState()
     val title = titleState.text.toString()
     var coverColor by
-        remember(defaults.defaultCoverColor) { mutableStateOf(defaults.defaultCoverColor) }
+        rememberSaveable(defaults.defaultCoverColor) { mutableStateOf(defaults.defaultCoverColor) }
     var coverPattern by
-        remember(defaults.defaultCoverPattern) { mutableStateOf(defaults.defaultCoverPattern) }
-    var paper by remember(defaults.defaultPaper) { mutableStateOf(defaults.defaultPaper) }
-    var orientation by remember(defaults.defaultOrientation) { mutableStateOf(defaults.defaultOrientation) }
-    var fingerDrawing by remember(defaults.fingerDrawing) { mutableStateOf(defaults.fingerDrawing) }
+        rememberSaveable(defaults.defaultCoverPattern) { mutableStateOf(defaults.defaultCoverPattern) }
+    var paper by rememberSaveable(defaults.defaultPaper) { mutableStateOf(defaults.defaultPaper) }
+    var orientation by rememberSaveable(defaults.defaultOrientation) { mutableStateOf(defaults.defaultOrientation) }
+    var fingerDrawing by rememberSaveable(defaults.fingerDrawing) { mutableStateOf(defaults.fingerDrawing) }
     val selectedTemplate =
         NotebookTemplate.entries.firstOrNull { template ->
             template.matches(coverColor, coverPattern, paper, orientation)

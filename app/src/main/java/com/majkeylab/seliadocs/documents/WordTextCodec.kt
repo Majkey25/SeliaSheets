@@ -76,7 +76,7 @@ internal object WordTextCodec {
                 type.contains("styles", ignoreCase = true) || type.contains("numbering", ignoreCase = true) ->
                     warnings += WordTextWarning.FORMATTING
                 type.startsWith("image/") -> warnings += WordTextWarning.IMAGES
-                listOf("header", "footer", "footnotes", "endnotes", "comments").any { type.contains(it, ignoreCase = true) } ->
+                isOmittedTextPart(type) ->
                     warnings += WordTextWarning.NOTES_AND_HEADERS
             }
         }
@@ -88,13 +88,18 @@ internal object WordTextCodec {
                 (name.endsWith(".xml", ignoreCase = true) || types.forPart(name).endsWith("+xml") ||
                     types.forPart(name) in setOf("application/xml", "text/xml"))
             ) {
+                // Headers, footers, and notes are left out, so a page-number field there must not stop the import.
+                val omitted = isOmittedTextPart(types.forPart(name))
                 parseXml(bytes, budget) { parser, event ->
-                    if (event == XmlPullParser.START_TAG) rejectUnsupportedElement(parser)
+                    if (event == XmlPullParser.START_TAG && !omitted) rejectUnsupportedElement(parser)
                 }
             }
         }
         return WordTextDocument(paragraphs, warnings)
     }
+
+    private fun isOmittedTextPart(type: String): Boolean =
+        listOf("header", "footer", "footnotes", "endnotes", "comments").any { type.contains(it, ignoreCase = true) }
 
     fun write(paragraphs: List<String>, output: OutputStream) {
         if (paragraphs.size > MAX_PARAGRAPHS || paragraphs.sumOf { contentLength(it).toLong() } > MAX_CONTENT_CHARS) {

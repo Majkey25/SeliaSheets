@@ -20,6 +20,11 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToLong
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 // Keep existing families unchanged: stored strokes use these names to reconstruct their appearance.
 internal enum class BrushKind { PRESSURE_PEN, PENCIL, MARKER, HIGHLIGHTER, RESPONSIVE_PEN }
@@ -94,23 +99,70 @@ internal fun StrokeEntity.toInkStroke(): Stroke =
     )
 
 internal fun StrokeEntity.hasSameInk(other: StrokeEntity): Boolean =
-    brushKind == other.brushKind && colorArgb == other.colorArgb && size == other.size &&
+    this === other || brushKind == other.brushKind && colorArgb == other.colorArgb && size == other.size &&
         epsilon == other.epsilon && inputs.contentEquals(other.inputs)
 
-// Room returns new byte arrays even for untouched ink. Retain only the current page's strokes.
-internal class PageInkCache {
-    private var previous = emptyMap<String, Pair<StrokeEntity, Stroke>>()
+/**
+ * Decoded ink of the most recently used pages.
+ *
+ * Decoding builds a native mesh for every stroke, and the first drawing traces its outline. The editor calls
+ * [preload] on background threads before it shows a page, so the main thread only looks up finished strokes.
+ */
+internal class PageInkCache(private val maxPages: Int = 1, private val maxStrokes: Int = Int.MAX_VALUE) {
+    private class DecodedStroke(val source: StrokeEntity, val stroke: Stroke)
 
+    private val pages = LinkedHashMap<String, Map<String, DecodedStroke>>(maxPages + 1, 0.75f, true)
+    private var shownPageId: String? = null
+
+    /** Returns the ink of the page on screen, which stays cached until another page is shown. */
     fun decode(strokes: List<StrokeEntity>): List<Stroke> {
-        val next = HashMap<String, Pair<StrokeEntity, Stroke>>(strokes.size)
-        val decoded = strokes.map { stroke ->
-            val cached = previous[stroke.id]?.takeIf { it.first.hasSameInk(stroke) }
-            val entry = cached ?: (stroke to stroke.toInkStroke())
-            next[stroke.id] = entry
-            entry.second
+        val pageId = strokes.firstOrNull()?.pageId ?: return emptyList()
+        synchronized(pages) { shownPageId = pageId }
+        val known = known(pageId)
+        val decoded = strokes.map { known.find(it) ?: DecodedStroke(it, it.toInkStroke()) }
+        retain(pageId, decoded)
+        return decoded.map(DecodedStroke::stroke)
+    }
+
+    /** Whether a page of [strokeCount] strokes fits next to the page on screen. */
+    fun hasRoomFor(strokeCount: Int): Boolean =
+        synchronized(pages) { (pages[shownPageId]?.size ?: 0) + strokeCount <= maxStrokes }
+
+    suspend fun preload(strokes: List<StrokeEntity>, parallelism: Int = 1) {
+        val pageId = strokes.firstOrNull()?.pageId ?: return
+        withContext(Dispatchers.Default.limitedParallelism(parallelism)) {
+            val known = known(pageId)
+            val decoded =
+                strokes.chunked(PRELOAD_BATCH).map { batch ->
+                    async {
+                        batch.map { stroke ->
+                            ensureActive()
+                            known.find(stroke)
+                                ?: DecodedStroke(stroke, stroke.toInkStroke()).also { InkPainter.prepare(it.stroke) }
+                        }
+                    }
+                }.awaitAll().flatten()
+            retain(pageId, decoded)
         }
-        previous = next
-        return decoded
+    }
+
+    private fun known(pageId: String): Map<String, DecodedStroke> = synchronized(pages) { pages[pageId].orEmpty() }
+
+    private fun Map<String, DecodedStroke>.find(stroke: StrokeEntity): DecodedStroke? =
+        get(stroke.id)?.takeIf { it.source.hasSameInk(stroke) }
+
+    private fun retain(pageId: String, strokes: List<DecodedStroke>) {
+        val page = strokes.associateBy { it.source.id }
+        synchronized(pages) {
+            pages[pageId] = page
+            while (pages.size > maxPages || pages.values.sumOf { it.size } > maxStrokes) {
+                pages.remove(pages.keys.firstOrNull { it != pageId && it != shownPageId } ?: break)
+            }
+        }
+    }
+
+    private companion object {
+        const val PRELOAD_BATCH = 32
     }
 }
 
@@ -245,23 +297,7 @@ internal fun transformStrokeSelection(
     return strokes.map { stroke -> transformedById[stroke.id] ?: stroke }
 }
 
-internal fun strokeSelectionBounds(
-    strokes: List<StrokeEntity>,
-    selectedIds: Set<String>,
-): androidx.compose.ui.geometry.Rect? {
-    val selected = strokes.filter { it.id in selectedIds }
-    val points = selected.flatMap { it.toStrokePath().points }
-    if (points.isEmpty()) return null
-    val margin = selected.maxOf(StrokeEntity::size) / 2f
-    return androidx.compose.ui.geometry.Rect(
-        points.minOf { it.x } - margin,
-        points.minOf { it.y } - margin,
-        points.maxOf { it.x } + margin,
-        points.maxOf { it.y } + margin,
-    )
-}
-
-private const val MIN_TRANSFORMED_BRUSH_SIZE = 0.5f
+internal const val MIN_TRANSFORMED_BRUSH_SIZE = 0.5f
 
 internal fun StrokeEntity.eraseSegments(
     eraser: List<CanvasPoint>,
@@ -305,9 +341,11 @@ internal fun StrokeEntity.eraseSegments(
             }
         }
     if (erased.none { it }) return listOf(this)
-    return sampleRuns(samples, erased)
-        .filter { it.size >= 2 }
-        .map { run ->
+    val pieces = sampleRuns(samples, erased).filter { it.size >= 2 }
+    // Pieces keep the zIndex of their stroke and are ordered by ID, so ascending IDs preserve the drawing direction.
+    val ids = List(pieces.size) { idFactory() }.sorted()
+    return pieces
+        .mapIndexed { piece, run ->
             val inputs =
                 MutableStrokeInputBatch().apply {
                     run.forEach { sample ->
@@ -323,7 +361,7 @@ internal fun StrokeEntity.eraseSegments(
                         )
                     }
                 }
-            copy(id = idFactory(), inputs = InkCodec.encodeInputs(inputs))
+            copy(id = ids[piece], inputs = InkCodec.encodeInputs(inputs))
         }
 }
 

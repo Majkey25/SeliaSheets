@@ -27,6 +27,7 @@ import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -68,9 +69,11 @@ class PdfBatchImportTest {
         })
         sandbox = PdfSandboxClient(object : ContextWrapper(application) {
             override fun getApplicationContext(): Context = this
-            override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+            override fun bindIsolatedService(
+                service: Intent, flags: Int, instanceName: String, executor: Executor, connection: ServiceConnection,
+            ): Boolean {
                 bindings.incrementAndGet()
-                return super.bindService(service, connection, flags)
+                return super.bindIsolatedService(service, flags, instanceName, executor, connection)
             }
             override fun unbindService(connection: ServiceConnection) {
                 unbindings.incrementAndGet()

@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -394,16 +395,18 @@ class EditorCompactUiTest {
         inputToolType: Int = MotionEvent.TOOL_TYPE_STYLUS,
         action: (InkCanvasView) -> Unit,
     ) {
-        rule.runOnUiThread {
-            fun findCanvas(view: View): InkCanvasView? {
-                if (view is InkCanvasView) return view
-                if (view is ViewGroup) {
-                    repeat(view.childCount) { index ->
-                        findCanvas(view.getChildAt(index))?.let { return it }
-                    }
+        fun findCanvas(view: View): InkCanvasView? {
+            if (view is InkCanvasView) return view
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index ->
+                    findCanvas(view.getChildAt(index))?.let { return it }
                 }
-                return null
             }
+            return null
+        }
+        // A page that is still loading takes no ink.
+        rule.waitUntil(5_000) { rule.runOnIdle { findCanvas(rule.activity.window.decorView)?.isEnabled == true } }
+        rule.runOnUiThread {
             val canvas = requireNotNull(findCanvas(rule.activity.window.decorView))
             assertEquals(expectedTool, canvas.tool)
             val time = android.os.SystemClock.uptimeMillis()
@@ -1043,8 +1046,6 @@ class EditorCompactUiTest {
         rule.waitUntil(5_000) {
             runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
         }
-
-        rule.onNodeWithTag("inline-text-editor").assertIsDisplayed()
     }
 
     @Test
@@ -1590,7 +1591,7 @@ class EditorCompactUiTest {
         rule.onNodeWithContentDescription("Notebook name").assertIsDisplayed().performTextReplacement(title)
         rule.onNodeWithText("Create notebook").performClick()
         rule.waitUntil(timeoutMillis = 5_000) {
-            rule.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasContentDescription("Open $title")).fetchSemanticsNodes().isNotEmpty()
         }
         if (dismissCreationKeyboard) {
             closeSoftKeyboard()

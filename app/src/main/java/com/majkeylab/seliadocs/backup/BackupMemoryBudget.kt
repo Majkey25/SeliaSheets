@@ -6,6 +6,7 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
         private set
     private var metadataBytes = 0L
     private val pageBytes = mutableMapOf<String, Long>()
+    private val pageImageBytes = mutableMapOf<String, Long>()
     var notebookBytes = 0L
         private set
 
@@ -20,7 +21,11 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
             is BackupElement -> record.id.length.toLong() + record.pageId.length + record.assetId.orEmpty().length + record.sourcePageId.orEmpty().length
             is BackupBlock -> record.id.length.toLong() + record.pageId.length + record.payloadId.orEmpty().length
         }
-        indexBytes = add(indexBytes, 1024 + idCharacters * 2, heapBytes / 4, "recordIndex")
+        val fixedBytes = when (record) {
+            is BackupStroke, is BackupElement, is BackupBlock -> CONTENT_INDEX_BYTES
+            else -> 1024L
+        }
+        indexBytes = add(indexBytes, fixedBytes + idCharacters * 2, heapBytes / 4, "recordIndex")
         val metadata = when (record) {
             is BackupNotebook -> 1024L + record.title.toByteArray(Charsets.UTF_8).size * 2L
             is BackupPage -> 1024L + record.title.orEmpty().length * 2L
@@ -45,8 +50,8 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
     }
 
     fun image(pageId: String, previewPixels: Long) {
-        // Preview plus orientation/decode copy; repeated elements each decode a bitmap.
-        page(pageId, previewPixels * 8)
+        // Bitmap pixels live outside the Java heap, so photos do not compete with ink. Each element keeps one bitmap.
+        pageImageBytes[pageId] = add(pageImageBytes[pageId] ?: 0, previewPixels * 4, heapBytes, "pageContent")
     }
 
     fun checkLibrary(existingNotebookBytes: Long, importedNotebookBytes: Long) {
@@ -64,5 +69,10 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
     private fun add(current: Long, bytes: Long, limit: Long, field: String): Long {
         if (bytes < 0 || current > limit || bytes > limit - current) throw BackupFailure.LimitExceeded(field)
         return current + bytes
+    }
+
+    companion object {
+        /** An ID string with its set, map, and sort entries during restore. The library query uses the same value. */
+        const val CONTENT_INDEX_BYTES = 384L
     }
 }

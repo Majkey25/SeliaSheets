@@ -56,6 +56,7 @@ internal fun BackupRoute(
     onClose: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) { viewModel.refreshCounts() }
     BackupScreen(
         state = state,
         onClose = onClose,

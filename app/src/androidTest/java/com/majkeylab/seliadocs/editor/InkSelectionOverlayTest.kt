@@ -27,6 +27,9 @@ import com.majkeylab.seliadocs.data.PageEntity
 import com.majkeylab.seliadocs.data.PaperTemplate
 import com.majkeylab.seliadocs.data.StrokeEntity
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,14 +54,61 @@ class InkSelectionOverlayTest {
     }
 
     @Test
+    fun preloadingAnotherPageNeverEvictsTheInkOnScreen() = runBlocking {
+        val cache = PageInkCache(maxPages = 2, maxStrokes = 3)
+        fun page(id: String, count: Int) = List(count) { strokeEntity("$id-$it", 5f, 5f, 20f, 20f).copy(pageId = id) }
+        val shown = page("shown", 2)
+        val ink = cache.decode(shown)
+        assertTrue(cache.hasRoomFor(1))
+        assertTrue(!cache.hasRoomFor(2))
+        cache.preload(page("next", 2))
+        cache.preload(page("previous", 2))
+        cache.decode(shown).zip(ink).forEach { (again, first) -> assertTrue(again === first) }
+    }
+
+    @Test
     fun boundsIncludeOnlySelectedInkAndHalfBrushWidth() {
         val selected = strokeEntity("selected", 10f, 20f, 30f, 40f, size = 4f)
-        val ignored = strokeEntity("ignored", 300f, 400f, 320f, 420f, size = 20f)
 
-        assertEquals(
-            Rect(8f, 18f, 32f, 42f),
-            strokeSelectionBounds(listOf(selected, ignored), setOf(selected.id)),
+        assertEquals(Rect(8f, 18f, 32f, 42f), InkSelectionGeometry.of(listOf(selected.toInkStroke()))?.bounds)
+        assertEquals(null, InkSelectionGeometry.of(emptyList()))
+    }
+
+    @Test
+    fun previewPlacesTheSelectionWhereTheCommitPutsIt() {
+        val strokes = listOf(
+            strokeEntity("a", 20f, 30f, 120f, 60f),
+            strokeEntity("b", 60f, 90f, 90f, 40f),
+            strokeEntity("other", 300f, 300f, 320f, 320f),
         )
+        val ids = setOf("a", "b")
+        val geometry = requireNotNull(InkSelectionGeometry.of(strokes.take(2).map(StrokeEntity::toInkStroke)))
+        listOf(
+            InkSelectionTransform(scale = 1.5f),
+            InkSelectionTransform(rotationDegrees = 40f),
+            // Close to the page edge, so the commit also shifts the ink back inside.
+            InkSelectionTransform(scale = 2f, rotationDegrees = 90f),
+        ).forEach { transform ->
+            val committed = requireNotNull(
+                transformStrokeSelection(strokes, ids, 595f, 842f, transform.scale, transform.rotationDegrees),
+            ).filter { it.id in ids }.flatMap { it.toStrokePath().points }
+            val placement = requireNotNull(geometry.place(transform, 595f, 842f))
+            val radians = Math.toRadians(placement.rotationDegrees.toDouble())
+            val previewed = strokes.take(2).flatMap { it.toStrokePath().points }.map { point ->
+                val dx = (point.x - placement.pivot.x) * placement.scale
+                val dy = (point.y - placement.pivot.y) * placement.scale
+                CanvasPoint(
+                    (placement.pivot.x + placement.delta.x + dx * cos(radians) - dy * sin(radians)).toFloat(),
+                    (placement.pivot.y + placement.delta.y + dx * sin(radians) + dy * cos(radians)).toFloat(),
+                )
+            }
+            committed.zip(previewed).forEach { (saved, shown) ->
+                assertEquals("$transform", saved.x, shown.x, 0.1f)
+                assertEquals("$transform", saved.y, shown.y, 0.1f)
+            }
+        }
+        assertEquals(null, geometry.place(InkSelectionTransform(scale = 100f), 595f, 842f))
+        assertEquals(null, transformStrokeSelection(strokes, ids, 595f, 842f, 100f, 0f))
     }
 
     @Test

@@ -5,18 +5,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import com.majkeylab.seliadocs.data.MAX_PDF_IMPORT_SOURCES
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,7 +41,7 @@ internal class PdfSandboxClient(context: Context) {
         require(pageIndex >= 0)
         val term = normalizePdfSearchQuery(query)
         if (term.isEmpty()) return PdfSearchPageResult(emptyList(), hasText = false)
-        return withService { service ->
+        return withService(reuseFor = file) { service ->
             withContext(Dispatchers.IO) {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                     val result = service.searchText(descriptor, pageIndex, term)
@@ -55,7 +62,7 @@ internal class PdfSandboxClient(context: Context) {
     ): PdfTextSelection? {
         require(pageIndex >= 0)
         validatePdfSelectionCoordinates(startX, startY, endX, endY)
-        return withService { service ->
+        return withService(reuseFor = file) { service ->
             withContext(Dispatchers.IO) {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                     val result = service.selectText(descriptor, pageIndex, startX, startY, endX, endY)
@@ -94,11 +101,15 @@ internal class PdfSandboxClient(context: Context) {
     }
 
     suspend fun renderPage(file: File, pageIndex: Int, width: Int, height: Int): Bitmap =
-        withService { service ->
+        renderArea(file, pageIndex, PdfRenderArea(width, height))
+
+    suspend fun renderArea(file: File, pageIndex: Int, area: PdfRenderArea): Bitmap =
+        withService(reuseFor = file) { service ->
             withContext(Dispatchers.IO) {
                 val root = File(application.cacheDir, "pdf-render")
                 require((root.isDirectory || root.mkdirs()) && root.canWrite())
-                val output = File.createTempFile("page-", ".png", root)
+                val output = File.createTempFile("page-", ".rgba", root)
+                val received = File.createTempFile("page-", ".rgba", root)
                 try {
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { source ->
                         ParcelFileDescriptor.open(
@@ -107,22 +118,58 @@ internal class PdfSandboxClient(context: Context) {
                                 ParcelFileDescriptor.MODE_TRUNCATE or
                                 ParcelFileDescriptor.MODE_WRITE_ONLY,
                         ).use { destination ->
-                            service.renderPage(source, pageIndex, width, height, destination).requireSuccess()
+                            service.renderPage(
+                                source, pageIndex, area.pageWidth, area.pageHeight,
+                                area.left, area.top, area.width, area.height, destination,
+                            ).requireSuccess()
                         }
                     }
-                    BitmapFactory.decodeFile(output.path) ?: throw IOException("Rendered PDF page is invalid")
+                    readRenderedPixels(output, received, area.width, area.height)
                 } finally {
                     output.delete()
+                    received.delete()
                 }
             }
         }
 
-    private suspend fun <T> withService(block: suspend (IPdfRenderService) -> T): T {
-        val bound = bind()
-        return try {
-            block(bound.service)
+    /**
+     * The sandbox is untrusted and may still hold [output] open. Shortening a mapped file crashes the reader, so
+     * only a private copy of exactly the requested size is mapped.
+     */
+    private fun readRenderedPixels(output: File, received: File, width: Int, height: Int): Bitmap {
+        val expected = width.toLong() * height * BYTES_PER_PIXEL
+        return RandomAccessFile(output, "r").use { source ->
+            RandomAccessFile(received, "rw").use { copy ->
+                var copied = 0L
+                while (copied < expected) {
+                    val count = source.channel.transferTo(copied, expected - copied, copy.channel)
+                    if (count <= 0L) break
+                    copied += count
+                }
+                if (copied != expected || source.length() != expected) throw IOException("Rendered PDF page is invalid")
+                val pixels = copy.channel.map(FileChannel.MapMode.READ_ONLY, 0L, expected)
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels) }
+            }
+        }
+    }
+
+    /**
+     * Starting an isolated process takes longer than rendering a page, so the sandbox stays bound for a short time
+     * after a call that names its document. Each binding has its own process, and an idle one is released before
+     * another document is opened.
+     */
+    private suspend fun <T> withService(reuseFor: File? = null, block: suspend (IPdfRenderService) -> T): T {
+        val key = reuseFor?.path
+        val bound = key?.let { warmService.take(it) } ?: bind()
+        var healthy = false
+        try {
+            return block(bound.service).also { healthy = true }
         } finally {
-            runCatching { application.unbindService(bound.connection) }
+            if (key != null && healthy) {
+                warmService.keep(key, bound)
+            } else {
+                bound.release()
+            }
         }
     }
 
@@ -145,7 +192,7 @@ internal class PdfSandboxClient(context: Context) {
                                 return
                             }
                             if (delivered.compareAndSet(false, true)) {
-                                continuation.resume(BoundService(service, this))
+                                continuation.resume(BoundService(application, service, this))
                             }
                         }
 
@@ -162,7 +209,11 @@ internal class PdfSandboxClient(context: Context) {
                     }
                 val intent = Intent(application, PdfRenderService::class.java)
                 val started = try {
-                    application.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+                    // Plain bindings to one service share a process. A unique instance name keeps documents apart.
+                    application.bindIsolatedService(
+                        intent, Context.BIND_AUTO_CREATE, "pdf_${nextInstance.incrementAndGet()}",
+                        application.mainExecutor, connection,
+                    )
                 } catch (error: SecurityException) {
                     runCatching { application.unbindService(connection) }
                     throw error
@@ -187,10 +238,62 @@ internal class PdfSandboxClient(context: Context) {
         }
     }
 
-    private data class BoundService(
+    private class BoundService(
+        private val application: Context,
         val service: IPdfRenderService,
-        val connection: ServiceConnection,
-    )
+        private val connection: ServiceConnection,
+    ) {
+        fun isAlive(): Boolean = service.asBinder().isBinderAlive
+
+        fun release() {
+            runCatching { application.unbindService(connection) }
+        }
+    }
+
+    /** Holds at most one idle sandbox. A busy one has been taken out, so a concurrent call starts its own process. */
+    private class WarmService {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private var document: String? = null
+        private var idle: BoundService? = null
+        private var expiry: Job? = null
+
+        @Synchronized
+        fun take(key: String): BoundService? {
+            expiry?.cancel()
+            val candidate = idle
+            idle = null
+            if (candidate == null) return null
+            if (document == key && candidate.isAlive()) return candidate
+            candidate.release()
+            return null
+        }
+
+        @Synchronized
+        fun keep(key: String, bound: BoundService) {
+            expiry?.cancel()
+            idle?.release()
+            document = key
+            idle = bound
+            expiry = scope.launch {
+                delay(WARM_SERVICE_MILLIS)
+                expire(bound)
+            }
+        }
+
+        @Synchronized
+        private fun expire(bound: BoundService) {
+            if (idle !== bound) return
+            idle = null
+            bound.release()
+        }
+    }
+
+    private companion object {
+        const val BYTES_PER_PIXEL = 4
+        const val WARM_SERVICE_MILLIS = 5_000L
+        val warmService = WarmService()
+        val nextInstance = AtomicLong()
+    }
 }
 
 @Suppress("DEPRECATION") // Bundle.get preserves type validation on Android 10 as well.

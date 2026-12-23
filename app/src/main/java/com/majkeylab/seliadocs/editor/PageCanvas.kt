@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +41,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -65,6 +64,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.motionEventSpy
@@ -85,6 +85,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +109,7 @@ import com.majkeylab.seliadocs.data.StrokeEntity
 import com.majkeylab.seliadocs.data.TEXT_ELEMENT_MAX_LENGTH
 import com.majkeylab.seliadocs.data.pageTextFits
 import com.majkeylab.seliadocs.recognition.ImageOcrRegion
+import com.majkeylab.seliadocs.pdf.PdfRenderArea
 import com.majkeylab.seliadocs.pdf.PdfTextSelection
 import com.majkeylab.seliadocs.data.AnnotationRect
 import com.majkeylab.seliadocs.recognition.matchingImageOcrRegions
@@ -121,6 +123,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+// A failed save leaves the page unchanged, so the preview must not wait for it forever.
+private const val SAVE_PREVIEW_TIMEOUT_MS = 2_000L
+
 private data class CanvasPageFrame(
     val page: PageEntity?,
     val pageNumber: Int,
@@ -130,7 +135,10 @@ private data class CanvasPageFrame(
     val ocrSearchHighlight: OcrSearchHighlight?,
     val contentReady: Boolean,
     val contentRevision: Long,
-)
+) {
+    /** AnimatedContent hashes this state in every layout pass; the generated hash would read all ink on the page. */
+    override fun hashCode(): Int = page?.id.hashCode()
+}
 
 @Composable
 internal fun PageCanvas(
@@ -181,6 +189,8 @@ internal fun PageCanvas(
     pageTextFocusEnabled: Boolean = true,
     onViewportChanged: (String, PageViewport) -> Unit = { _, _ -> },
     pdfSearchHighlight: PdfSearchHighlight? = null,
+    inkCache: PageInkCache? = null,
+    loadPdfArea: (suspend (String, PdfRenderArea) -> androidx.compose.ui.graphics.ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val frame = CanvasPageFrame(page, pageNumber, strokes, elements, blocks, ocrSearchHighlight, pageContentReady, pageContentRevision)
@@ -246,6 +256,8 @@ internal fun PageCanvas(
                     pageTextFocusEnabled,
                     onViewportChanged,
                     pdfSearchHighlight?.takeIf { it.pageId == targetPage.id },
+                    inkCache,
+                    loadPdfArea,
                 )
             }
         }
@@ -311,27 +323,12 @@ private fun Paper(
     pageTextFocusEnabled: Boolean,
     onViewportChanged: (String, PageViewport) -> Unit,
     pdfSearchHighlight: PdfSearchHighlight?,
+    inkCache: PageInkCache?,
+    loadPdfArea: (suspend (String, PdfRenderArea) -> androidx.compose.ui.graphics.ImageBitmap?)?,
 ) {
     val ratio = page.widthPoints.toFloat() / page.heightPoints
-    var inkPreview by
-        remember(page.id, selectedStrokeIds, tool) {
-            mutableStateOf<InkSelectionTransform?>(null)
-        }
-    val renderedStrokes =
-        remember(strokes, selectedStrokeIds, inkPreview, page.widthPoints, page.heightPoints) {
-            inkPreview?.let { transform ->
-                transformStrokeSelection(
-                    strokes,
-                    selectedStrokeIds,
-                    page.widthPoints.toFloat(),
-                    page.heightPoints.toFloat(),
-                    transform.scale,
-                    transform.rotationDegrees,
-                )
-            } ?: strokes
-        }
-    val inkCache = remember(page.id) { PageInkCache() }
-    val decodedStrokes = remember(renderedStrokes) { inkCache.decode(renderedStrokes) }
+    val pageInk = inkCache ?: remember(page.id) { PageInkCache() }
+    val decodedStrokes = remember(pageInk, strokes) { pageInk.decode(strokes) }
     val selected =
         remember(strokes, selectedStrokeIds) {
             strokes.mapIndexedNotNull { index, stroke -> index.takeIf { stroke.id in selectedStrokeIds } }.toSet()
@@ -341,13 +338,11 @@ private fun Paper(
             brushFor(tool, penWidth, highlighterWidth, penColorArgb, highlighterColorArgb)
         }
     val selectedElement = elements.firstOrNull { it.id == selectedElementId }
-    val selectedInkBounds =
-        remember(strokes, selectedStrokeIds) {
-            strokeSelectionBounds(strokes, selectedStrokeIds)
+    val selectedInk =
+        remember(decodedStrokes, selected) {
+            if (selected.isEmpty()) null else InkSelectionGeometry.of(selected.map(decodedStrokes::get))
         }
-    var viewportZoom by remember(page.id) { mutableFloatStateOf(initialViewport.zoom) }
-    var viewportPanX by remember(page.id) { mutableFloatStateOf(initialViewport.panX) }
-    var viewportPanY by remember(page.id) { mutableFloatStateOf(initialViewport.panY) }
+    val viewport = remember(page.id) { PageViewportState(initialViewport) }
     var previewTransform by
         remember(
             selectedElement?.id,
@@ -381,26 +376,21 @@ private fun Paper(
         val paperHeightPx = with(density) { paperHeight.toPx() }
         LaunchedEffect(viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx) {
             if (viewportWidthPx > 0f && viewportHeightPx > 0f && paperWidthPx > 0f && paperHeightPx > 0f) {
-                val clamped = updatePageViewport(PageViewport(viewportZoom, viewportPanX, viewportPanY),
-                    1f, 0f, 0f, 0f, 0f, viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx)
-                viewportZoom = clamped.zoom
-                viewportPanX = clamped.panX
-                viewportPanY = clamped.panY
+                viewport.settle(updatePageViewport(viewport.live,
+                    1f, 0f, 0f, 0f, 0f, viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx))
             }
         }
-        LaunchedEffect(page.id, viewportZoom, viewportPanX, viewportPanY) {
-            onViewportChanged(page.id, PageViewport(viewportZoom, viewportPanX, viewportPanY))
+        LaunchedEffect(page.id, viewport.settled) {
+            onViewportChanged(page.id, viewport.settled)
         }
         LaunchedEffect(pdfSearchHighlight, viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx) {
             val first = pdfSearchHighlight?.selection?.bounds?.firstOrNull() ?: return@LaunchedEffect
             if (viewportWidthPx <= 0f || viewportHeightPx <= 0f || paperWidthPx <= 0f || paperHeightPx <= 0f) return@LaunchedEffect
-            val revealed = revealPagePoint(PageViewport(viewportZoom, viewportPanX, viewportPanY),
+            viewport.settle(revealPagePoint(viewport.live,
                 (first.left + first.right) / 2f, (first.top + first.bottom) / 2f,
-                viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx)
-            viewportPanX = revealed.panX
-            viewportPanY = revealed.panY
+                viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx))
         }
-        val zoomDescription = stringResource(R.string.zoom_level, (viewportZoom * 100).roundToInt())
+        val zoomDescription = stringResource(R.string.zoom_level, (viewport.settled.zoom * 100).roundToInt())
         val hostView = LocalView.current
         val nativeReleased = remember(page.id) { AtomicBoolean(false) }
         val inkCanvas = remember(page.id) { AtomicReference<InkCanvasView>() }
@@ -418,6 +408,7 @@ private fun Paper(
                 }
             }
         }
+        val dispatchedEvent = remember(page.id) { AtomicReference<MotionEvent>() }
         val eraserPointerId = remember(page.id) { AtomicInteger(-1) }
         val eraserEpoch = remember(page.id) { AtomicInteger() }
         val selectionBounds = remember(page.id) { AtomicReference<Rect?>(null) }
@@ -430,10 +421,7 @@ private fun Paper(
                     if (!fingerDrawing) {
                         detectTapGestures(
                             onDoubleTap = {
-                                val fitted = fitPageWidth(viewportWidthPx, paperWidthPx)
-                                viewportZoom = fitted.zoom
-                                viewportPanX = 0f
-                                viewportPanY = 0f
+                                viewport.settle(fitPageWidth(viewportWidthPx, paperWidthPx))
                             },
                         )
                     }
@@ -446,6 +434,7 @@ private fun Paper(
                         var initialTouchSpan: Float? = null
                         var pinchOwned = false
                         var stylusOwned = false
+                        try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             stylusOwned =
@@ -492,13 +481,13 @@ private fun Paper(
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 if (
-                                    (pinchOwned || viewportZoom > 1f) &&
+                                    (pinchOwned || viewport.live.zoom > 1f) &&
                                         (zoomChange != 1f || panChange.x != 0f || panChange.y != 0f)
                                 ) {
                                     val focus = event.calculateCentroid(useCurrent = false)
                                     val updated =
                                         updatePageViewport(
-                                            current = PageViewport(viewportZoom, viewportPanX, viewportPanY),
+                                            current = viewport.live,
                                             zoomChange = zoomChange,
                                             gesturePanX = panChange.x,
                                             gesturePanY = panChange.y,
@@ -509,12 +498,15 @@ private fun Paper(
                                             pageWidth = paperWidthPx,
                                             pageHeight = paperHeightPx,
                                         )
-                                    viewportZoom = updated.zoom
-                                    viewportPanX = updated.panX
-                                    viewportPanY = updated.panY
+                                    viewport.follow(updated)
+                                    // Input maps through the drawn page, so draw it here before the next event.
+                                    Snapshot.sendApplyNotifications()
+                                    inkCanvas.get()?.setLiveViewport(viewport.liveZoomRatio, updated.panX, updated.panY)
                                     event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
                                 }
                             }
+                            // Pen input maps through the laid-out page, so it must not meet a transformed one.
+                            if (stylusOwned || (touches.size < 2 && viewport.liveZoomRatio != 1f)) viewport.settle()
                             val start = startCentroid
                             val end = lastCentroid
                             val finished = event.changes.none { it.pressed }
@@ -526,7 +518,7 @@ private fun Paper(
                                     vertical = if (start != null && end != null) end.y - start.y else 0f,
                                     pointerCount = touches.size,
                                     fingerDrawing = fingerDrawing,
-                                    zoomed = viewportZoom > 1f,
+                                    zoomed = viewport.live.zoom > 1f,
                                     scaleChanged = pinchOwned,
                                     stylusOwned = stylusOwned,
                                     gestureOwned = gestureOwned,
@@ -545,9 +537,14 @@ private fun Paper(
                             }
                             if (finished) break
                         }
+                        } finally {
+                            // Lay the page out at its final size once the fingers lift or the gesture is cancelled.
+                            viewport.settle()
+                        }
                     }
                 }
                 .motionEventSpy { event ->
+                    dispatchedEvent.set(event)
                     val pointerIndex = event.actionIndex
                     val eraserAction = isStylusEraser(event, pointerIndex)
                     if (event.actionMasked == MotionEvent.ACTION_DOWN && !eraserAction) {
@@ -602,10 +599,24 @@ private fun Paper(
                 modifier =
                     Modifier
                         .testTag("page-paper")
-                        .requiredWidth(paperWidth * viewportZoom)
-                        .requiredHeight(paperHeight * viewportZoom)
+                        // Reading the zoom while measuring lets Compose lay the page out before the next event.
+                        .layout { measurable, _ ->
+                            val zoom = viewport.settled.zoom
+                            val paper = measurable.measure(
+                                Constraints.fixed((paperWidth * zoom).roundToPx(), (paperHeight * zoom).roundToPx()),
+                            )
+                            layout(paper.width, paper.height) { paper.place(0, 0) }
+                        }
                         .offset {
-                            IntOffset(viewportPanX.roundToInt(), viewportPanY.roundToInt())
+                            IntOffset(viewport.settled.panX.roundToInt(), viewport.settled.panY.roundToInt())
+                        }
+                        .graphicsLayer {
+                            val moving = viewport.live
+                            val resting = viewport.settled
+                            scaleX = moving.zoom / resting.zoom
+                            scaleY = scaleX
+                            translationX = moving.panX - resting.panX
+                            translationY = moving.panY - resting.panY
                         },
             ) {
                 BoxWithConstraints {
@@ -643,6 +654,12 @@ private fun Paper(
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier.fillMaxSize().testTag("pdf-rendered-page"),
                     )
+                    if (loadPdfArea != null) {
+                        SharpPdfOverlay(
+                            page.id, viewport.settled, viewportWidthPx, viewportHeightPx, paperWidthPx, paperHeightPx,
+                            loadPdfArea,
+                        )
+                    }
                 }
                 if (contentReady) PageTextLayer(
                     page = page,
@@ -687,7 +704,7 @@ private fun Paper(
                         view.setPageSize(page.widthPoints, page.heightPoints)
                         view.setVisibleViewport(
                             viewportWidthPx.roundToInt(), viewportHeightPx.roundToInt(),
-                            viewportPanX, viewportPanY,
+                            viewport.settled.panX, viewport.settled.panY,
                         )
                         view.fingerDrawing = fingerDrawing
                         view.tool = tool
@@ -710,7 +727,7 @@ private fun Paper(
                             }
                         if (contentReady) view.setStrokes(decodedStrokes, selected, contentRevision)
                     },
-                    modifier = Modifier.fillMaxSize().zIndex(2f),
+                    modifier = Modifier.fillMaxSize().zIndex(2f).inkPointerInput(inkCanvas, dispatchedEvent),
                 )
                 InlineTextPlacementLayer(
                     page = page,
@@ -736,17 +753,37 @@ private fun Paper(
                         eraserPointerId = eraserPointerId,
                         onBoundsChanged = selectionBounds::set,
                     )
-                } else if (selectionEnabled && tool == EditorTool.LASSO && selectedInkBounds != null) {
-                    val margin = remember(strokes, selectedStrokeIds) {
-                        strokes.filter { it.id in selectedStrokeIds }.maxOf(StrokeEntity::size) / 2f
+                } else if (selectionEnabled && tool == EditorTool.LASSO && selectedInk != null) {
+                    val selectedInkBounds = selectedInk.bounds
+                    val margin = selectedInk.margin
+                    val savingTransform = remember(selectedInk) { mutableStateOf(false) }
+                    DisposableEffect(selectedInk) {
+                        onDispose { if (savingTransform.value) inkCanvas.get()?.previewSelection(null) }
+                    }
+                    if (savingTransform.value) {
+                        LaunchedEffect(selectedInk) {
+                            delay(SAVE_PREVIEW_TIMEOUT_MS)
+                            inkCanvas.get()?.previewSelection(null)
+                            savingTransform.value = false
+                        }
                     }
                     InkSelectionOverlay(
                         bounds = selectedInkBounds,
                         scaleX = scaleX,
                         scaleY = scaleY,
-                        onPreview = { inkPreview = it },
+                        onPreview = { transform ->
+                            inkCanvas.get()?.previewSelection(
+                                transform?.let {
+                                    selectedInk.place(it, page.widthPoints.toFloat(), page.heightPoints.toFloat())
+                                },
+                            )
+                        },
                         onCommit = { transform ->
-                            inkPreview = null
+                            // Keep showing the result until the saved page replaces the selected ink.
+                            selectedInk.place(transform, page.widthPoints.toFloat(), page.heightPoints.toFloat())?.let {
+                                inkCanvas.get()?.previewSelection(it)
+                                savingTransform.value = true
+                            }
                             onCommitInkTransform(transform)
                         },
                         onMove = { move -> onMoveSelection(page.id, move) },
@@ -1094,7 +1131,7 @@ private fun PageTextLayer(
                     value.text.length <= PAGE_TEXT_MAX_LENGTH &&
                         pageTextFits(value.text, page.widthPoints, page.heightPoints)
                 pageFull = !fits
-                if (fits && onDraftChanged(page.id, value)) {
+                if ((fits || value.text.length < draft.text.length) && onDraftChanged(page.id, value)) {
                     draft = value
                 }
             },

@@ -7,7 +7,8 @@ import androidx.ink.storage.decode
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
 import com.majkeylab.seliadocs.data.ElementKind
-import com.majkeylab.seliadocs.data.pageTextFits
+import com.majkeylab.seliadocs.editor.ShapeKind
+import com.majkeylab.seliadocs.data.PAGE_TEXT_MAX_LENGTH
 import com.majkeylab.seliadocs.editor.BrushKind
 import com.majkeylab.seliadocs.editor.InkCodec
 import com.majkeylab.seliadocs.editor.IMAGE_MIME_EXTENSIONS
@@ -479,8 +480,8 @@ internal class BackupValidator(
                         validateElementBounds(record, size.first, size.second, strict = manifest.formatVersion >= 3)
                     }
                     is BackupBlock -> {
-                        val size = pageSizes.getValue(record.pageId)
-                        if (!pageTextFits(record.text.orEmpty(), size.first, size.second)) {
+                        // Fonts differ between devices, so text that filled its page elsewhere may not fit here.
+                        if (record.text.orEmpty().length > PAGE_TEXT_MAX_LENGTH) {
                             throw BackupFailure.InvalidRelationship("blockText:${record.pageId}")
                         }
                     }
@@ -519,11 +520,14 @@ internal class BackupValidator(
         val extentY = record.width / 2f * abs(sin(radians)).toFloat() + record.height / 2f * abs(cos(radians)).toFloat()
         val centerX = record.x + record.width / 2f
         val centerY = record.y + record.height / 2f
+        // Versions before 0.11.0 let the empty touch area around a line near the edge reach past the page.
+        val isLine = record.shapeKind == ShapeKind.LINE.name || record.shapeKind == ShapeKind.ARROW.name
+        val tolerance = if (record.kind == ElementKind.SHAPE.name && isLine) LINE_TOUCH_THICKNESS else GEOMETRY_EPSILON
         if (
-            centerX - extentX < -GEOMETRY_EPSILON ||
-            centerY - extentY < -GEOMETRY_EPSILON ||
-            centerX + extentX > pageWidth + GEOMETRY_EPSILON ||
-            centerY + extentY > pageHeight + GEOMETRY_EPSILON
+            centerX - extentX < -tolerance ||
+            centerY - extentY < -tolerance ||
+            centerX + extentX > pageWidth + tolerance ||
+            centerY + extentY > pageHeight + tolerance
         ) {
             throw BackupFailure.InvalidRelationship("elementBounds:${record.id}")
         }
@@ -630,6 +634,7 @@ internal class BackupValidator(
         const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
         const val MAX_PDF_BYTES = 256L * 1024 * 1024
         const val GEOMETRY_EPSILON = 0.01f
+        const val LINE_TOUCH_THICKNESS = 24f
         const val MAX_LEGACY_ELEMENT_DIMENSION = 100_000f
         const val MAX_LEGACY_ELEMENT_COORDINATE = 1_000_000f
         const val HEX = "0123456789abcdef"

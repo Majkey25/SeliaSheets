@@ -43,6 +43,9 @@ class MathEvaluatorTest {
         assertEquals("5", formatMathResult(5.0))
         assertEquals("2.5", formatMathResult(2.5))
         assertEquals("0", formatMathResult(-0.0))
+        assertEquals("0.3", formatMathResult(0.1 + 0.2))
+        assertEquals("0.333333333333333", formatMathResult(1.0 / 3.0))
+        assertEquals("123456789012345", formatMathResult(123_456_789_012_345.0))
     }
 
     @Test
@@ -68,6 +71,17 @@ class MathEvaluatorTest {
     @Test
     fun invalidOrAlreadyCompletedTextStaysUnchanged() {
         assertEquals("Lecture notes", completeTrailingMath("Lecture notes"))
+        assertEquals("A formula that starts with a constant name is left alone", "E=", completeTrailingMath("E="))
+        assertEquals("pi =", completeTrailingMath("pi ="))
+        assertEquals("2*pi=6.28318530717959", completeTrailingMath("2*pi="))
+        assertEquals("A name from the page wins over the constant", "e=1.6\n2*e=3.2", completeTrailingMath("e=1.6\n2*e="))
+        assertEquals("e=1.6\ne=1.6", completeTrailingMath("e=1.6\ne="))
+        assertEquals("1,5+2=3,5", completeTrailingMath("1,5+2="))
+        assertEquals("1,5,2=", completeTrailingMath("1,5,2="))
+        assertEquals("A thousands separator must not read as a decimal", "1,000*2=", completeTrailingMath("1,000*2="))
+        assertEquals("0,125*2=0,25", completeTrailingMath("0,125*2="))
+        assertEquals("12,3456+1=13,3456", completeTrailingMath("12,3456+1="))
+        assertEquals("2^53=9007199254740992", completeTrailingMath("2^53="))
         assertEquals("2+=", completeTrailingMath("2+="))
         assertEquals("2+2=4", completeTrailingMath("2+2=4"))
     }

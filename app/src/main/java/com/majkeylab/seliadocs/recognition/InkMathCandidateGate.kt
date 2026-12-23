@@ -15,8 +15,8 @@ internal fun decideInkMath(
             .replace('÷', '/')
         if (!expression.endsWith('=')) return@mapNotNull null
         val result = evaluateExpression(expression, variables).getOrNull() ?: return@mapNotNull null
-        InkMathCandidate(expression, formatMathResult(result))
-    }.distinctBy { it.expression to it.result }
+        InkMathCandidate(expression, formatMathResult(result, expression))
+    }.distinctBy { it.expression.replace(',', '.') }
 
     return when (uniqueCandidates.size) {
         0 -> InkMathDecision.None
