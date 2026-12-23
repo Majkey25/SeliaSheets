@@ -154,6 +154,23 @@ class WordTextCodecTest {
     }
 
     @Test
+    fun pageNumberFieldInAFooterDoesNotStopTheImport() {
+        val footerType = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+        val footer = """<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>""" +
+            """<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>""" +
+            """<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"""
+        fun withPart(type: String) = packageEntries("<w:p><w:r><w:t>Body text</w:t></w:r></w:p>").map { (name, bytes) ->
+            name to if (name == "[Content_Types].xml") {
+                bytes.toString(Charsets.UTF_8)
+                    .replace("</Types>", """<Override PartName="/word/footer1.xml" ContentType="$type"/></Types>""").toByteArray()
+            } else bytes
+        } + ("word/footer1.xml" to footer.toByteArray())
+
+        assertEquals(listOf("Body text"), readArchive(archive(withPart(footerType))).paragraphs)
+        rejects(withPart("application/xml"))
+    }
+
+    @Test
     fun trackedChangesFieldsAndAmbiguousAlternateContentAreRejected() {
         listOf(
             "<w:ins><w:r><w:t>Inserted</w:t></w:r></w:ins>",

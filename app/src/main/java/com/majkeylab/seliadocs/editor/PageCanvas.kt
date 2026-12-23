@@ -1120,7 +1120,7 @@ private fun PageTextLayer(
                     value.text.length <= PAGE_TEXT_MAX_LENGTH &&
                         pageTextFits(value.text, page.widthPoints, page.heightPoints)
                 pageFull = !fits
-                if (fits && onDraftChanged(page.id, value)) {
+                if ((fits || value.text.length < draft.text.length) && onDraftChanged(page.id, value)) {
                     draft = value
                 }
             },

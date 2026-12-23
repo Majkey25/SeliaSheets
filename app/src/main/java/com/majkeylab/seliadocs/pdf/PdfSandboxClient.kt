@@ -13,6 +13,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
@@ -108,6 +109,7 @@ internal class PdfSandboxClient(context: Context) {
                 val root = File(application.cacheDir, "pdf-render")
                 require((root.isDirectory || root.mkdirs()) && root.canWrite())
                 val output = File.createTempFile("page-", ".rgba", root)
+                val received = File.createTempFile("page-", ".rgba", root)
                 try {
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { source ->
                         ParcelFileDescriptor.open(
@@ -122,25 +124,39 @@ internal class PdfSandboxClient(context: Context) {
                             ).requireSuccess()
                         }
                     }
-                    readRenderedPixels(output, area.width, area.height)
+                    readRenderedPixels(output, received, area.width, area.height)
                 } finally {
                     output.delete()
+                    received.delete()
                 }
             }
         }
 
-    /** The sandbox is untrusted, so the pixel count must match the request exactly. */
-    private fun readRenderedPixels(file: File, width: Int, height: Int): Bitmap =
-        RandomAccessFile(file, "r").use { input ->
-            val expected = width.toLong() * height * BYTES_PER_PIXEL
-            if (input.length() != expected) throw IOException("Rendered PDF page is invalid")
-            val pixels = input.channel.map(FileChannel.MapMode.READ_ONLY, 0L, expected)
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels) }
+    /**
+     * The sandbox is untrusted and may still hold [output] open. Shortening a mapped file crashes the reader, so
+     * only a private copy of exactly the requested size is mapped.
+     */
+    private fun readRenderedPixels(output: File, received: File, width: Int, height: Int): Bitmap {
+        val expected = width.toLong() * height * BYTES_PER_PIXEL
+        return RandomAccessFile(output, "r").use { source ->
+            RandomAccessFile(received, "rw").use { copy ->
+                var copied = 0L
+                while (copied < expected) {
+                    val count = source.channel.transferTo(copied, expected - copied, copy.channel)
+                    if (count <= 0L) break
+                    copied += count
+                }
+                if (copied != expected || source.length() != expected) throw IOException("Rendered PDF page is invalid")
+                val pixels = copy.channel.map(FileChannel.MapMode.READ_ONLY, 0L, expected)
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels) }
+            }
         }
+    }
 
     /**
      * Starting an isolated process takes longer than rendering a page, so the sandbox stays bound for a short time
-     * after a call that names its document. An idle sandbox is released before another document gets one.
+     * after a call that names its document. Each binding has its own process, and an idle one is released before
+     * another document is opened.
      */
     private suspend fun <T> withService(reuseFor: File? = null, block: suspend (IPdfRenderService) -> T): T {
         val key = reuseFor?.path
@@ -193,7 +209,11 @@ internal class PdfSandboxClient(context: Context) {
                     }
                 val intent = Intent(application, PdfRenderService::class.java)
                 val started = try {
-                    application.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+                    // Plain bindings to one service share a process. A unique instance name keeps documents apart.
+                    application.bindIsolatedService(
+                        intent, Context.BIND_AUTO_CREATE, "pdf_${nextInstance.incrementAndGet()}",
+                        application.mainExecutor, connection,
+                    )
                 } catch (error: SecurityException) {
                     runCatching { application.unbindService(connection) }
                     throw error
@@ -230,7 +250,7 @@ internal class PdfSandboxClient(context: Context) {
         }
     }
 
-    /** Holds at most one idle sandbox. A busy one has been taken out, so concurrent calls bind their own. */
+    /** Holds at most one idle sandbox. A busy one has been taken out, so a concurrent call starts its own process. */
     private class WarmService {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private var document: String? = null
@@ -272,6 +292,7 @@ internal class PdfSandboxClient(context: Context) {
         const val BYTES_PER_PIXEL = 4
         const val WARM_SERVICE_MILLIS = 5_000L
         val warmService = WarmService()
+        val nextInstance = AtomicLong()
     }
 }
 

@@ -87,6 +87,19 @@ internal class BackupViewModel @JvmOverloads constructor(
         }
     }
 
+    /** The ViewModel outlives the screen, so notebooks may have changed since the last count. */
+    fun refreshCounts() {
+        viewModelScope.launch {
+            try {
+                refreshCountsNow()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                mutableState.update { it.copy(status = failureMessage(failure), failed = true) }
+            }
+        }
+    }
+
     fun exportLibrary(uri: Uri) = runOperation("Creating backup…") {
         val application = getApplication<Application>()
         val summary =
@@ -102,6 +115,7 @@ internal class BackupViewModel @JvmOverloads constructor(
                     },
                 )
             }
+        mutableState.update { it.copy(notebooks = summary.notebooks, pages = summary.pages) }
         "Backup created · ${summary.notebooks} notebooks · ${summary.pages} pages"
     }
 

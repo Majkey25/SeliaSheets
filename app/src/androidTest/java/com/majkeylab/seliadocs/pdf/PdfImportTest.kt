@@ -38,6 +38,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -107,6 +109,42 @@ class PdfImportTest {
             }
         } finally {
             source.delete()
+        }
+    }
+
+    @Test
+    fun renderedAreaMatchesTheSamePartOfTheWholePage() = runBlocking {
+        val source = File(application.cacheDir, "area-${System.nanoTime()}.pdf")
+        createPdf(source)
+        try {
+            val whole = sandbox.renderPage(source, 0, 480, 640)
+            val area = sandbox.renderArea(source, 0, PdfRenderArea(480, 640, left = 40, top = 30, width = 320, height = 400))
+            assertEquals(320 to 400, area.width to area.height)
+            var ink = 0
+            var different = 0
+            for (y in 0 until area.height) for (x in 0 until area.width) {
+                val expected = Color.red(whole.getPixel(x + 40, y + 30))
+                if (expected < 128) ink++
+                if (kotlin.math.abs(expected - Color.red(area.getPixel(x, y))) > 64) different++
+            }
+            assertTrue("The area has no page content", ink > 20)
+            assertTrue("$different pixels differ for $ink ink pixels", different <= ink / 4)
+            val outside = runCatching { sandbox.renderArea(source, 0, PdfRenderArea(480, 640, 400, 0, 100, 100)) }
+            assertTrue(outside.isFailure)
+        } finally {
+            source.delete()
+        }
+    }
+
+    @Test
+    fun overlappingDocumentsNeverShareASandboxProcess() = runBlocking {
+        val sources = List(2) { File(application.cacheDir, "isolated-$it-${System.nanoTime()}.pdf").also(::createPdf) }
+        try {
+            sandbox.renderPage(sources[0], 0, 120, 160)
+            val processes = sources.map { source -> async { sandbox.inspect(source).sandboxUid } }.awaitAll()
+            assertEquals(2, processes.toSet().size)
+        } finally {
+            sources.forEach(File::delete)
         }
     }
 

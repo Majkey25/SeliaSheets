@@ -524,11 +524,18 @@ class BackupValidatorTest {
         val element = BackupElement(
             "element", "page", 0, "TEXT", 0f, 0f, 20f, 20f, 0f, "Label", null, null, null, null,
         )
+        val line = BackupElement(
+            "element", "page", 0, "SHAPE", -45f, 200f, 100f, 24f, 90f, null, null, "LINE", null, null,
+        )
         val block = BackupBlock("block", "page", 0, "PARAGRAPH", "Notes", false, 0, "START", null)
         val cases = listOf(
             records(element, block, page(), notebook()) to null,
             records(element.copy(x = 600f), block, page(), notebook()) to "elementBounds:element",
-            records(element, block.copy(text = "Line\n".repeat(100)), page(), notebook()) to "blockText:page",
+            // Another device's font can make stored text taller than the page. That must not cost the whole library.
+            records(element, block.copy(text = "Line\n".repeat(100)), page(), notebook()) to null,
+            // Lines drawn next to an edge kept an empty touch area outside the page before 0.11.0.
+            records(line, block, page(), notebook()) to null,
+            records(line.copy(x = -80f), block, page(), notebook()) to "elementBounds:element",
         )
 
         for ((content, expectedFailure) in cases) {

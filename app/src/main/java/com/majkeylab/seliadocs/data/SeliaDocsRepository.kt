@@ -281,10 +281,13 @@ internal class SeliaDocsRepository(
         require(text.length <= PAGE_TEXT_MAX_LENGTH)
         database.withTransaction {
             val page = requireNotNull(notebooks.getPage(pageId)) { "Page not found" }
-            require(pageTextFits(text, page.widthPoints, page.heightPoints)) { "Page text exceeds printable area" }
             val blocks = pageContent.getBlocks(pageId)
             require(blocks.size <= 1) { "Paper page text must use one block" }
             val existing = blocks.firstOrNull()
+            // Text restored from a device with another font may already be too long. Shortening it must still work.
+            require(
+                pageTextFits(text, page.widthPoints, page.heightPoints) || text.length < existing?.text.orEmpty().length,
+            ) { "Page text exceeds printable area" }
             when {
                 text.isEmpty() -> pageContent.deleteBlocks(pageId)
                 existing == null ->

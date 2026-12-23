@@ -28,14 +28,14 @@ internal interface NotebookDao {
     suspend fun getNotebookMetadataBytes(): Long
 
     @Query("""
-        SELECT COALESCE(SUM(1024 + 2 * idBytes), 0) FROM (
-            SELECT length(CAST(id AS BLOB)) AS idBytes FROM notebooks
-            UNION ALL SELECT length(CAST(id AS BLOB)) FROM chapters
-            UNION ALL SELECT length(CAST(id AS BLOB)) FROM pdf_sources
-            UNION ALL SELECT length(CAST(id AS BLOB)) FROM pages
-            UNION ALL SELECT length(CAST(id AS BLOB)) FROM strokes
-            UNION ALL SELECT length(CAST(id AS BLOB)) + COALESCE(length(CAST(sourcePageId AS BLOB)), 0) FROM elements
-            UNION ALL SELECT length(CAST(id AS BLOB)) FROM blocks
+        SELECT COALESCE(SUM(fixedBytes + 2 * idBytes), 0) FROM (
+            SELECT 1024 AS fixedBytes, length(CAST(id AS BLOB)) AS idBytes FROM notebooks
+            UNION ALL SELECT 1024, length(CAST(id AS BLOB)) FROM chapters
+            UNION ALL SELECT 1024, length(CAST(id AS BLOB)) FROM pdf_sources
+            UNION ALL SELECT 1024, length(CAST(id AS BLOB)) FROM pages
+            UNION ALL SELECT 384, length(CAST(id AS BLOB)) FROM strokes
+            UNION ALL SELECT 384, length(CAST(id AS BLOB)) + COALESCE(length(CAST(sourcePageId AS BLOB)), 0) FROM elements
+            UNION ALL SELECT 384, length(CAST(id AS BLOB)) FROM blocks
         )
     """)
     suspend fun getLibraryIndexBytes(): Long

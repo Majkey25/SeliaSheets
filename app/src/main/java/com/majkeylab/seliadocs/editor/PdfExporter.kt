@@ -39,6 +39,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 private const val MAX_IMAGE_DECODE_DIMENSION = 4_096
+// Page units are 1/72 inch. Two pixels per unit keep at least 144 dpi, enough to read a photographed whiteboard.
+private const val EXPORT_PIXELS_PER_POINT = 2f
 private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
 
 internal fun imageSampleSize(width: Int, height: Int, targetWidth: Int, targetHeight: Int, maxPixels: Long = MAX_IMAGE_DECODE_PIXELS): Int {
@@ -227,11 +229,14 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val text = blocks.sortedBy(BlockEntity::orderIndex).joinToString("\n") { it.text.orEmpty() }
         if (text.isEmpty()) return
         val layout = pageTextLayout(text, page.widthPoints)
-        require(layout.height <= page.heightPoints - PAGE_TEXT_TOP - PAGE_TEXT_BOTTOM) {
-            "Page text exceeds printable area"
-        }
+        val available = (page.heightPoints - PAGE_TEXT_TOP - PAGE_TEXT_BOTTOM).coerceAtLeast(1)
         val saved = canvas.save()
         canvas.translate(PAGE_TEXT_MARGIN.toFloat(), PAGE_TEXT_TOP.toFloat())
+        if (layout.height > available) {
+            // Another device's font can need more lines. Smaller text keeps every line in the export.
+            val scale = available.toFloat() / layout.height
+            canvas.scale(scale, scale)
+        }
         layout.draw(canvas)
         canvas.restoreToCount(saved)
     }
@@ -333,12 +338,12 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Image asset is corrupt")
         val targetWidth =
             minOf(
-                ceil(element.width).toInt().coerceAtLeast(1),
+                ceil(element.width * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
                 MAX_IMAGE_DECODE_DIMENSION,
             )
         val targetHeight =
             minOf(
-                ceil(element.height).toInt().coerceAtLeast(1),
+                ceil(element.height * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
                 MAX_IMAGE_DECODE_DIMENSION,
             )
         val sample =

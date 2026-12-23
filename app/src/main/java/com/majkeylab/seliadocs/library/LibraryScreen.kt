@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,8 +80,9 @@ internal fun LibraryScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
-    var createOpen by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<NotebookEntity?>(null) }
+    var createOpen by rememberSaveable { mutableStateOf(false) }
+    var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val renameTarget = state.notebooks.firstOrNull { it.id == renameTargetId }
     var deleteTarget by remember { mutableStateOf<NotebookEntity?>(null) }
     var actionTarget by remember { mutableStateOf<NotebookEntity?>(null) }
 
@@ -101,10 +103,10 @@ internal fun LibraryScreen(
     renameTarget?.let { notebook ->
         RenameNotebookDialog(
             notebook = notebook,
-            onDismiss = { renameTarget = null },
+            onDismiss = { renameTargetId = null },
             onRename = { title ->
                 viewModel.renameNotebook(notebook.id, title)
-                renameTarget = null
+                renameTargetId = null
             },
         )
     }
@@ -185,7 +187,7 @@ internal fun LibraryScreen(
                 onDismiss = { actionTarget = null },
                 onRename = {
                     actionTarget = null
-                    renameTarget = notebook
+                    renameTargetId = notebook.id
                 },
                 onFavorite = {
                     actionTarget = null

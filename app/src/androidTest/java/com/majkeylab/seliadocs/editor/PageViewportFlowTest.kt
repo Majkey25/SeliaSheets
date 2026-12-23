@@ -630,6 +630,66 @@ class PageViewportFlowTest {
     }
 
     @Test
+    fun penLandingDuringAPinchCommitsWhereItTouchesThePage() {
+        val finished = AtomicReference<Stroke>()
+        renderPage(EditorTool.PEN, onStrokeFinished = finished::set)
+        val center = visiblePaperPoint(xFraction = 0.5f, yFraction = 0.5f)
+        val pen = visiblePaperPoint(xFraction = 0.62f, yFraction = 0.4f)
+        val downTime = android.os.SystemClock.uptimeMillis()
+        fun fingers(time: Long, action: Int, reach: Float, count: Int = 2): MotionEvent = MotionEvent.obtain(
+            downTime, downTime + time, action, count,
+            Array(count) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } },
+            Array(count) {
+                MotionEvent.PointerCoords().apply {
+                    x = center.x + if (it == 0) -reach else reach
+                    y = center.y
+                    pressure = 0.7f
+                }
+            },
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        // One main-thread block leaves no frame for a layout between the pinch and the pen.
+        compose.runOnUiThread {
+            val decor = compose.activity.window.decorView
+            val pointerDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            listOf(
+                fingers(0, MotionEvent.ACTION_DOWN, 100f, count = 1),
+                fingers(8, pointerDown, 100f),
+                fingers(16, MotionEvent.ACTION_MOVE, 150f),
+                fingers(24, MotionEvent.ACTION_MOVE, 200f),
+                fingers(32, MotionEvent.ACTION_CANCEL, 200f),
+                stylusEvent(downTime + 40, downTime + 40, MotionEvent.ACTION_DOWN, pen.x, pen.y),
+            ).forEach { event -> decor.dispatchTouchEvent(event); event.recycle() }
+        }
+        compose.waitForIdle()
+        val zoom = zoomDescription(compose.onNodeWithTag("page-viewport")).removePrefix("Zoom ").removeSuffix("%").toInt()
+        assertTrue("The pinch must zoom before the pen lands, was $zoom%", zoom >= 150)
+        val topLeft = visiblePaperPoint(xFraction = 0f, yFraction = 0f)
+        val bottomRight = visiblePaperPoint(xFraction = 1f, yFraction = 1f)
+        val end = pen + Offset(60f, 40f)
+        compose.runOnUiThread {
+            val decor = compose.activity.window.decorView
+            listOf(
+                stylusEvent(downTime + 40, downTime + 80, MotionEvent.ACTION_MOVE, end.x, end.y),
+                stylusEvent(downTime + 40, downTime + 96, MotionEvent.ACTION_UP, end.x, end.y),
+            ).forEach { event -> decor.dispatchTouchEvent(event); event.recycle() }
+        }
+        compose.waitUntil(10_000) { finished.get() != null }
+
+        val inputs = requireNotNull(finished.get()).inputs
+        fun expected(point: Offset) = Offset(
+            595f * (point.x - topLeft.x) / (bottomRight.x - topLeft.x),
+            842f * (point.y - topLeft.y) / (bottomRight.y - topLeft.y),
+        )
+        val first = inputs[0]
+        val last = inputs[inputs.size - 1]
+        assertEquals(expected(pen).x, first.x, 4f)
+        assertEquals(expected(pen).y, first.y, 4f)
+        assertEquals(expected(end).x, last.x, 4f)
+        assertEquals(expected(end).y, last.y, 4f)
+    }
+
+    @Test
     fun rootFingerAtFittedZoomCommitsWithoutStylusHoverWarmup() {
         val finished = AtomicReference<Stroke>()
         renderPage(

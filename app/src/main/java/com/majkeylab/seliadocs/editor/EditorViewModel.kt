@@ -1687,7 +1687,10 @@ internal class EditorViewModel(
                 if (kind == ShapeKind.LINE || kind == ShapeKind.ARROW) {
                     val start = paths.first().points.first()
                     val end = paths.last().points.last()
-                    val transform = segmentShapeTransform(start, end) ?: return@mutate
+                    val transform =
+                        segmentShapeTransform(start, end)?.let {
+                            clampElementTransform(it, page.widthPoints.toFloat(), page.heightPoints.toFloat())
+                        } ?: return@mutate
                     ElementDraft(
                         kind = ElementKind.SHAPE,
                         x = transform.x,
@@ -1884,7 +1887,7 @@ internal class EditorViewModel(
                     it.text.orEmpty()
                 },
             )
-        val result = formatMathResult(evaluateExpression(source, variables).getOrThrow())
+        val result = formatMathResult(evaluateExpression(source, variables).getOrThrow(), source)
         val page = requireNotNull(state.value.pages.firstOrNull { it.id == pageId })
         val history = history(pageId)
         repository.addElement(

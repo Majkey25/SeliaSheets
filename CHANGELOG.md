@@ -23,6 +23,14 @@ All notable changes to SeliaSheets are documented here.
 * Keep up to 100 Undo steps on crowded pages. Each step used to store a full copy of the page, so a full page could keep only a few.
 * Delete selections of more than 999 strokes on Android 10 and 11.
 * Keep resized or rotated handwriting in its new place while the change is saved.
+* Restore backups of large libraries and pages with many photos. The app could create such a backup and then refuse to restore it.
+* Restore backups that contain a line or arrow next to a page edge, or page text that is longer in this device's font.
+* Shorten or export page text that no longer fits after moving to a device with another font.
+* Import Word files that have page numbers in the header or footer.
+* Export photos to PDF with at least twice the detail.
+* Leave `E=` and `pi=` alone while you write a formula, use your own value for `e`, accept a decimal comma, and stop showing rounding noise such as 0.30000000000000004.
+* Show the current number of notebooks and pages on the Backup screen.
+* Keep a new notebook form or rename dialog open when the device rotates.
 
 ## [0.10.5] - 2026-12-13
 

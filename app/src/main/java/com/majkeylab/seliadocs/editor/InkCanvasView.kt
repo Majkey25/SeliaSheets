@@ -22,6 +22,7 @@ import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
 import kotlinx.coroutines.CompletableDeferred
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class EditorTool { TYPE, PEN, PENCIL, HIGHLIGHTER, ERASER, LASSO }
@@ -89,6 +90,13 @@ internal class InkCanvasView @JvmOverloads constructor(
     private val viewportInputTransform = Matrix()
     private val liveBounds = Rect()
     private val visibleArea = RectF()
+    // Compose offsets input to this view's on-screen corner but does not undo a gesture's scale. Counting the scale
+    // as part of the size keeps a pen that lands during a pinch correct before and after the next layout.
+    private var liveZoomRatio = 1f
+    private val inputWidth: Float
+        get() = width.coerceAtLeast(1) * liveZoomRatio
+    private val inputHeight: Float
+        get() = height.coerceAtLeast(1) * liveZoomRatio
     private var viewportWidth = 0
     private var viewportHeight = 0
     private var viewportPanX = 0f
@@ -213,6 +221,8 @@ internal class InkCanvasView @JvmOverloads constructor(
     fun setLiveViewport(zoomRatio: Float, panX: Float, panY: Float) {
         require(zoomRatio.isFinite() && zoomRatio > 0f && panX.isFinite() && panY.isFinite())
         if (viewportWidth <= 0 || viewportHeight <= 0) return
+        // The size is rounded to whole pixels, so a smaller change would not lead to a new layout.
+        liveZoomRatio = if (abs(zoomRatio - 1f) * maxOf(width, height) < 1f) 1f else zoomRatio
         val left = ((width * zoomRatio - viewportWidth) / 2f - panX) / zoomRatio
         val top = ((height * zoomRatio - viewportHeight) / 2f - panY) / zoomRatio
         visibleArea.set(left, top, left + viewportWidth / zoomRatio, top + viewportHeight / zoomRatio)
@@ -249,6 +259,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         inProgressView.layout(liveBounds.left, liveBounds.top, liveBounds.right, liveBounds.bottom)
+        liveZoomRatio = 1f
         visibleArea.set(liveBounds)
         finishedView.setVisibleArea(visibleArea, 1f)
         // Zoom moves the viewport over the page without reallocating the live render buffers.
@@ -435,7 +446,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     }
 
     private fun eraserRadius(): Float {
-        val scale = minOf(width / pageWidth, height / pageHeight)
+        val scale = minOf(inputWidth / pageWidth, inputHeight / pageHeight)
         return minOf(MAX_ERASER_RADIUS, ERASER_RADIUS_DP * resources.displayMetrics.density / scale)
     }
 
@@ -600,12 +611,12 @@ internal class InkCanvasView @JvmOverloads constructor(
                 CanvasPoint(
                     viewportCoordinateToPage(
                         event.getHistoricalX(index, historyIndex),
-                        width.coerceAtLeast(1).toFloat(),
+                        inputWidth,
                         pageWidth,
                     ),
                     viewportCoordinateToPage(
                         event.getHistoricalY(index, historyIndex),
-                        height.coerceAtLeast(1).toFloat(),
+                        inputHeight,
                         pageHeight,
                     ),
                 )
@@ -623,28 +634,26 @@ internal class InkCanvasView @JvmOverloads constructor(
         return CanvasPoint(
             viewportCoordinateToPage(
                 event.getX(index),
-                width.coerceAtLeast(1).toFloat(),
+                inputWidth,
                 pageWidth,
             ),
             viewportCoordinateToPage(
                 event.getY(index),
-                height.coerceAtLeast(1).toFloat(),
+                inputHeight,
                 pageHeight,
             ),
         )
     }
 
     private fun inputTransform(targetWidth: Float, targetHeight: Float): Matrix {
-        val viewWidth = width.coerceAtLeast(1).toFloat()
-        val viewHeight = height.coerceAtLeast(1).toFloat()
         return Matrix().apply {
             setValues(
                 floatArrayOf(
-                    targetWidth / viewWidth,
+                    targetWidth / inputWidth,
                     0f,
                     0f,
                     0f,
-                    targetHeight / viewHeight,
+                    targetHeight / inputHeight,
                     0f,
                     0f,
                     0f,
