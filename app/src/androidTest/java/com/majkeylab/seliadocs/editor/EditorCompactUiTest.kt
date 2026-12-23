@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -1588,7 +1589,7 @@ class EditorCompactUiTest {
         rule.onNodeWithContentDescription("Notebook name").assertIsDisplayed().performTextReplacement(title)
         rule.onNodeWithText("Create notebook").performClick()
         rule.waitUntil(timeoutMillis = 5_000) {
-            rule.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasContentDescription("Open $title")).fetchSemanticsNodes().isNotEmpty()
         }
         if (dismissCreationKeyboard) {
             closeSoftKeyboard()
