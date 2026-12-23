@@ -2,6 +2,28 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.11.0] - 2026-12-23
+
+### Added
+
+* Redraw the visible part of a zoomed PDF page at screen resolution, so small print stays readable while you annotate.
+
+### Changed
+
+* Prepare handwriting in the background and load the previous and next page ahead of time, so turning a crowded page no longer freezes the app.
+* Draw finished handwriting from one graphics layer. Pinching, panning, and adding a stroke no longer redraw every stroke on the page.
+* Save only the strokes that changed. Writing or erasing on a full page no longer reads or rewrites the whole page.
+* Keep the PDF renderer ready between pages of the same document and pass its pixels without a PNG round trip. PDF pages, thumbnails, and search start faster.
+* Prepare page thumbnails in the background, so scrolling Contents stays smooth.
+* Compile the app's own code when it is installed instead of after days of use.
+* Update AndroidX Ink to 1.1.0-alpha14.
+
+### Fixed
+
+* Keep up to 100 Undo steps on crowded pages. Each step used to store a full copy of the page, so a full page could keep only a few.
+* Delete selections of more than 999 strokes on Android 10 and 11.
+* Keep resized or rotated handwriting in its new place while the change is saved.
+
 ## [0.10.5] - 2026-12-13
 
 ### Fixed

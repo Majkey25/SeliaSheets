@@ -29,6 +29,7 @@ import com.majkeylab.seliadocs.data.StrokeEntity
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,6 +51,19 @@ class InkSelectionOverlayTest {
         val recolored = cache.decode(listOf(a.copy(colorArgb = 0xFFCC2200.toInt())))
         assertEquals(0xFFCC2200.toInt(), recolored.single().brush.colorIntArgb)
         assertTrue(cache.decode(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun preloadingAnotherPageNeverEvictsTheInkOnScreen() = runBlocking {
+        val cache = PageInkCache(maxPages = 2, maxStrokes = 3)
+        fun page(id: String, count: Int) = List(count) { strokeEntity("$id-$it", 5f, 5f, 20f, 20f).copy(pageId = id) }
+        val shown = page("shown", 2)
+        val ink = cache.decode(shown)
+        assertTrue(cache.hasRoomFor(1))
+        assertTrue(!cache.hasRoomFor(2))
+        cache.preload(page("next", 2))
+        cache.preload(page("previous", 2))
+        cache.decode(shown).zip(ink).forEach { (again, first) -> assertTrue(again === first) }
     }
 
     @Test

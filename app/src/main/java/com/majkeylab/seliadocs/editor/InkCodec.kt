@@ -112,14 +112,21 @@ internal class PageInkCache(private val maxPages: Int = 1, private val maxStroke
     private class DecodedStroke(val source: StrokeEntity, val stroke: Stroke)
 
     private val pages = LinkedHashMap<String, Map<String, DecodedStroke>>(maxPages + 1, 0.75f, true)
+    private var shownPageId: String? = null
 
+    /** Returns the ink of the page on screen, which stays cached until another page is shown. */
     fun decode(strokes: List<StrokeEntity>): List<Stroke> {
         val pageId = strokes.firstOrNull()?.pageId ?: return emptyList()
+        synchronized(pages) { shownPageId = pageId }
         val known = known(pageId)
         val decoded = strokes.map { known.find(it) ?: DecodedStroke(it, it.toInkStroke()) }
         retain(pageId, decoded)
         return decoded.map(DecodedStroke::stroke)
     }
+
+    /** Whether a page of [strokeCount] strokes fits next to the page on screen. */
+    fun hasRoomFor(strokeCount: Int): Boolean =
+        synchronized(pages) { (pages[shownPageId]?.size ?: 0) + strokeCount <= maxStrokes }
 
     suspend fun preload(strokes: List<StrokeEntity>, parallelism: Int = 4) {
         val pageId = strokes.firstOrNull()?.pageId ?: return
@@ -147,8 +154,8 @@ internal class PageInkCache(private val maxPages: Int = 1, private val maxStroke
         val page = strokes.associateBy { it.source.id }
         synchronized(pages) {
             pages[pageId] = page
-            while (pages.size > 1 && (pages.size > maxPages || pages.values.sumOf { it.size } > maxStrokes)) {
-                pages.remove(pages.keys.first())
+            while (pages.size > maxPages || pages.values.sumOf { it.size } > maxStrokes) {
+                pages.remove(pages.keys.firstOrNull { it != pageId && it != shownPageId } ?: break)
             }
         }
     }

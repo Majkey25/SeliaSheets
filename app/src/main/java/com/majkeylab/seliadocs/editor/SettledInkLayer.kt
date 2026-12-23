@@ -26,8 +26,9 @@ internal class SettledInkLayer(private val renderer: CanvasStrokeRenderer) {
     private var scaleX = 0f
     private var scaleY = 0f
 
+    /** Android drops the display list while the app is in the background, so check before every reuse. */
     val strokeCount: Int
-        get() = strokes.size
+        get() = if (node.hasDisplayList()) strokes.size else 0
 
     /** True when the recorded strokes still start [current] and nothing in them was hidden or shown. */
     fun startsWith(current: List<Stroke>, currentHidden: Set<Int>): Boolean =
@@ -36,7 +37,7 @@ internal class SettledInkLayer(private val renderer: CanvasStrokeRenderer) {
 
     /** True when the texture covers [visible] (page units) and is close enough to the requested resolution. */
     fun covers(visible: RectF, wantedScaleX: Float, wantedScaleY: Float, exactScale: Boolean): Boolean {
-        if (strokes.isEmpty() || scaleX <= 0f || scaleY <= 0f) return false
+        if (strokeCount == 0 || scaleX <= 0f || scaleY <= 0f) return false
         val ratio = wantedScaleX / scaleX
         if (if (exactScale) scaleX != wantedScaleX || scaleY != wantedScaleY else ratio !in MIN_REUSE_RATIO..MAX_REUSE_RATIO) {
             return false
@@ -134,6 +135,10 @@ internal fun settledInkRegion(
     val vertical = range(visible.top * scaleY, visible.bottom * scaleY, marginY, pageHeight * scaleY)
     out.set(horizontal.first, vertical.first, horizontal.last, vertical.last)
 }
+
+/** False when even the visible area alone would need an unreasonably large texture. */
+internal fun fitsSettledInkLayer(visible: RectF, scaleX: Float, scaleY: Float): Boolean =
+    visible.width() * scaleX * visible.height() * scaleY <= MAX_LAYER_PIXELS * 2f
 
 private const val REGION_MARGIN = 0.25f
 // About 32 MiB of texture memory at four bytes per pixel.

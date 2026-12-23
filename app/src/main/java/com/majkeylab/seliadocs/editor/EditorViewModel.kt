@@ -2083,7 +2083,7 @@ internal class EditorViewModel(
             if (index < 0) return@launch
             listOf(index + 1, index - 1).mapNotNull(notebookPages::getOrNull).forEach { neighbor ->
                 val strokes = repository.getPageContent(neighbor.id)?.strokes.orEmpty()
-                if (strokes.size <= NEIGHBOR_PRELOAD_MAX_STROKES) preloadInk(strokes, NEIGHBOR_PRELOAD_PARALLELISM)
+                if (inkCache.hasRoomFor(strokes.size)) preloadInk(strokes, NEIGHBOR_PRELOAD_PARALLELISM)
                 preloadPdfPage(neighbor, notebookPages[index])
             }
         }
@@ -2600,7 +2600,6 @@ internal class EditorViewModel(
         const val INK_PRELOAD_PARALLELISM = 4
         const val NEIGHBOR_PRELOAD_DELAY_MS = 150L
         const val NEIGHBOR_PRELOAD_PARALLELISM = 2
-        const val NEIGHBOR_PRELOAD_MAX_STROKES = 3_000
         const val SMART_SHAPE_PREVIEW_MS = 900L
         const val RECOGNITION_DEBOUNCE_MS = 1_000L
         const val MAX_RECOGNITION_STROKES = 32

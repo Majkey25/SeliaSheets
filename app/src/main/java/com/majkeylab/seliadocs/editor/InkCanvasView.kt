@@ -851,17 +851,18 @@ private class FinishedInkView(context: Context) : View(context) {
         removeCallbacks(absorbTailWhenIdle)
         val absorb = absorbTail
         absorbTail = false
-        if (strokes.size < MIN_LAYER_STROKES) {
-            if (layer.strokeCount > 0) layer.release()
+        if (visiblePage.isEmpty) visiblePage.set(0f, 0f, pageWidth, pageHeight)
+        val scaleX = width / pageWidth * liveScale
+        val scaleY = height / pageHeight * liveScale
+        if (strokes.size < MIN_LAYER_STROKES || !fitsSettledInkLayer(visiblePage, scaleX, scaleY)) {
+            layer.release()
             return 0
         }
         val tail = strokes.size - layer.strokeCount
         val reusable = layer.strokeCount > 0 && layer.startsWith(strokes, hidden) && layerCoversView()
         if (!reusable || tail > MAX_TAIL_STROKES || (absorb && tail > 0)) {
-            if (visiblePage.isEmpty) visiblePage.set(0f, 0f, pageWidth, pageHeight)
             layer.record(
-                strokes, hidden, visiblePage, pageWidth, pageHeight,
-                width / pageWidth * liveScale, height / pageHeight * liveScale,
+                strokes, hidden, visiblePage, pageWidth, pageHeight, scaleX, scaleY,
                 minOf(canvas.maximumBitmapWidth, canvas.maximumBitmapHeight),
             )
         } else if (tail > 0) {

@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.ink.brush.InputToolType
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
@@ -79,6 +80,18 @@ class SettledInkLayerTest {
         assertEquals("Absorbing the new stroke changed the page", 0, differentPixels(added, absorbed))
         val whole = capture { it.setStrokes(strokes.reversed(), contentRevision = 3) }
         assertTrue("The added stroke is missing", differentPixels(added, whole) <= inkPixels(whole) / 100)
+    }
+
+    @Test
+    fun inkIsStillThereAfterTheAppReturnsFromTheBackground() {
+        show(PAGE_WIDTH, PAGE_HEIGHT, PAGE_WIDTH, PAGE_HEIGHT)
+        val before = capture { it.setStrokes(strokes(120), contentRevision = 1) }
+        assertTrue(inkPixels(before) > 500)
+        scenario.scenario.moveToState(Lifecycle.State.CREATED)
+        Thread.sleep(500)
+        scenario.scenario.moveToState(Lifecycle.State.RESUMED)
+        Thread.sleep(500)
+        assertEquals(0, differentPixels(before, capture { }))
     }
 
     @Test
