@@ -443,6 +443,7 @@ internal class SeliaDocsRepository(
         }
         val stored = previous.associateBy(StrokeEntity::id)
         val nextIds = next.mapTo(HashSet(next.size), StrokeEntity::id)
+        require(nextIds.size == next.size) { "Stroke IDs must be unique" }
         val (existing, added) = next.partition { it.id in stored }
         deleteStrokeRows(pageId, stored.keys.filterNot(nextIds::contains))
         pageContent.updateStrokes(existing.filterNot { it.hasSameContent(stored.getValue(it.id)) })

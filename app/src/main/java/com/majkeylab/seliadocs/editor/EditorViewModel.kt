@@ -411,7 +411,7 @@ internal class EditorViewModel(
                 flowOf(EditorContent(emptyList(), emptyList(), emptyList(), emptyList()))
             } else {
                 repository.observePageContent(pageId).map { snapshot ->
-                    preloadInk(snapshot?.strokes.orEmpty())
+                    preload("page ink") { inkCache.preload(snapshot?.strokes.orEmpty(), INK_PRELOAD_PARALLELISM) }
                     preloadNeighbors(pageId)
                     EditorContent(
                         pages = emptyList(),
@@ -2082,9 +2082,11 @@ internal class EditorViewModel(
             val index = notebookPages.indexOfFirst { it.id == pageId }
             if (index < 0) return@launch
             listOf(index + 1, index - 1).mapNotNull(notebookPages::getOrNull).forEach { neighbor ->
-                val strokes = repository.getPageContent(neighbor.id)?.strokes.orEmpty()
-                if (inkCache.hasRoomFor(strokes.size)) preloadInk(strokes, NEIGHBOR_PRELOAD_PARALLELISM)
-                preloadPdfPage(neighbor, notebookPages[index])
+                preload("neighbouring page") {
+                    val strokes = repository.getPageContent(neighbor.id)?.strokes.orEmpty()
+                    if (inkCache.hasRoomFor(strokes.size)) inkCache.preload(strokes, NEIGHBOR_PRELOAD_PARALLELISM)
+                }
+                preload("neighbouring PDF page") { preloadPdfPage(neighbor, notebookPages[index]) }
             }
         }
     }
@@ -2092,24 +2094,17 @@ internal class EditorViewModel(
     private suspend fun preloadPdfPage(neighbor: PageEntity, shown: PageEntity) {
         val size = shownPdfPage?.takeIf { it.pageId == shown.id } ?: return
         if (neighbor.widthPoints != shown.widthPoints || neighbor.heightPoints != shown.heightPoints) return
-        try {
-            renderPdfPage(neighbor, size.width, size.height)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            // The page reports its own render error when the user opens it.
-            Log.w(TAG, "PDF page could not be preloaded", failure)
-        }
+        renderPdfPage(neighbor, size.width, size.height)
     }
 
-    private suspend fun preloadInk(strokes: List<StrokeEntity>, parallelism: Int = INK_PRELOAD_PARALLELISM) {
+    /** Preloading is only a head start: opening the page does the same work again and reports its failure. */
+    private suspend fun preload(what: String, load: suspend () -> Unit) {
         try {
-            inkCache.preload(strokes, parallelism)
+            load()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            // The canvas decodes whatever is missing and reports the damaged stroke there.
-            Log.w(TAG, "Ink could not be preloaded", failure)
+            Log.w(TAG, "Could not preload the $what", failure)
         }
     }
 

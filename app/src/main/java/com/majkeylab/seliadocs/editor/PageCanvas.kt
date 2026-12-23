@@ -134,7 +134,10 @@ private data class CanvasPageFrame(
     val ocrSearchHighlight: OcrSearchHighlight?,
     val contentReady: Boolean,
     val contentRevision: Long,
-)
+) {
+    /** AnimatedContent hashes this state in every layout pass; the generated hash would read all ink on the page. */
+    override fun hashCode(): Int = page?.id.hashCode()
+}
 
 @Composable
 internal fun PageCanvas(

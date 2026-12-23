@@ -270,7 +270,8 @@ class SeliaDocsRepositoryTest {
         val afterBlock = repository.getPages(notebookId).associateBy(PageEntity::id)
         assertTrue(afterBlock.getValue(first.id).updatedAt > afterStroke.getValue(first.id).updatedAt)
         assertEquals(afterElement.getValue(secondId).updatedAt, afterBlock.getValue(secondId).updatedAt)
-        assertEquals(now, repository.getNotebook(notebookId).updatedAt)
+        // Three edits in one clock tick still get three notebook revisions.
+        assertEquals(now + 2, repository.getNotebook(notebookId).updatedAt)
     }
 
     @Test
@@ -279,6 +280,7 @@ class SeliaDocsRepositoryTest {
         val page = repository.getPages(notebookId).single()
         val siblingId = repository.addPage(notebookId)
         val siblingRevision = repository.getPages(notebookId).single { it.id == siblingId }.updatedAt
+        val notebookRevision = repository.getNotebook(notebookId).updatedAt
         database.notebookDao().updatePage(page.copy(updatedAt = Long.MAX_VALUE))
         now = 0L
 
@@ -295,7 +297,8 @@ class SeliaDocsRepositoryTest {
 
         assertEquals(1L, repository.getPages(notebookId).single { it.id == page.id }.updatedAt)
         assertEquals(siblingRevision, repository.getPages(notebookId).single { it.id == siblingId }.updatedAt)
-        assertEquals(now, repository.getNotebook(notebookId).updatedAt)
+        assertEquals("A clock that moves back must not repeat a revision", notebookRevision + 2,
+            repository.getNotebook(notebookId).updatedAt)
     }
 
     @Test

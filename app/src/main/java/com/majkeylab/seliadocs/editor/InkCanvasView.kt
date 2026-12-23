@@ -19,8 +19,6 @@ import androidx.core.graphics.withScale
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
-import androidx.ink.rendering.android.view.ViewStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
 import kotlinx.coroutines.CompletableDeferred
@@ -735,8 +733,8 @@ private class FinishedInkView(context: Context) : View(context) {
     private val pendingSaves = mutableMapOf<Stroke, Long?>()
     private var suppliedStrokes: List<Stroke> = emptyList()
     private var suppliedRevision: Long? = null
-    private val renderer = CanvasStrokeRenderer.create()
-    private val layer = SettledInkLayer(renderer)
+    private val layer = SettledInkLayer()
+    private val wholePage = RectF()
     private val strokeToView = Matrix()
     private var suppliedSelection: Set<Int> = emptySet()
     private var selectionHidden = false
@@ -745,9 +743,9 @@ private class FinishedInkView(context: Context) : View(context) {
     // Page units. A gesture changes these without a layout pass.
     private val visiblePage = RectF()
     private var liveScale = 1f
-    private var absorbTail = false
-    private val absorbTailWhenIdle = Runnable {
-        absorbTail = true
+    private var refreshLayer = false
+    private val refreshLayerWhenIdle = Runnable {
+        refreshLayer = true
         invalidate()
     }
 
@@ -770,16 +768,11 @@ private class FinishedInkView(context: Context) : View(context) {
             visible.bottom * pageHeight / height,
         )
         if (!visiblePage.intersect(0f, 0f, pageWidth, pageHeight)) visiblePage.set(0f, 0f, pageWidth, pageHeight)
-        if (layer.strokeCount > 0 && !layerCoversView()) invalidate()
+        if (layer.strokeCount > 0 && !layerCoversView(exactScale = liveScale == 1f)) invalidate()
     }
 
-    private fun layerCoversView(): Boolean =
-        layer.covers(
-            visiblePage,
-            width / pageWidth * liveScale,
-            height / pageHeight * liveScale,
-            exactScale = liveScale == 1f,
-        )
+    private fun layerCoversView(exactScale: Boolean): Boolean =
+        layer.covers(visiblePage, width / pageWidth * liveScale, height / pageHeight * liveScale, exactScale)
 
     fun setStrokes(values: List<Stroke>, selected: Set<Int>, contentRevision: Long) {
         val previous = suppliedRevision
@@ -841,16 +834,16 @@ private class FinishedInkView(context: Context) : View(context) {
         strokeToView.setScale(scaleX * liveScale, scaleY * liveScale)
         canvas.withScale(scaleX, scaleY) {
             for (index in layered until strokes.size) {
-                if (index !in hidden) renderer.draw(canvas, strokes[index], strokeToView)
+                if (index !in hidden) InkPainter.draw(canvas, strokes[index], strokeToView)
             }
         }
     }
 
     /** Returns how many leading strokes the layer draws. */
     private fun updateLayer(canvas: Canvas, hidden: Set<Int>): Int {
-        removeCallbacks(absorbTailWhenIdle)
-        val absorb = absorbTail
-        absorbTail = false
+        removeCallbacks(refreshLayerWhenIdle)
+        val refresh = refreshLayer
+        refreshLayer = false
         if (visiblePage.isEmpty) visiblePage.set(0f, 0f, pageWidth, pageHeight)
         val scaleX = width / pageWidth * liveScale
         val scaleY = height / pageHeight * liveScale
@@ -859,20 +852,29 @@ private class FinishedInkView(context: Context) : View(context) {
             return 0
         }
         val tail = strokes.size - layer.strokeCount
-        val reusable = layer.strokeCount > 0 && layer.startsWith(strokes, hidden) && layerCoversView()
-        if (!reusable || tail > MAX_TAIL_STROKES || (absorb && tail > 0)) {
-            layer.record(
-                strokes, hidden, visiblePage, pageWidth, pageHeight, scaleX, scaleY,
-                minOf(canvas.maximumBitmapWidth, canvas.maximumBitmapHeight),
-            )
+        val reusable = layer.strokeCount > 0 && layer.startsWith(strokes, hidden) && layerCoversView(exactScale = false)
+        // The first frame after a zoom lays out the page. Drawing every stroke again waits until that is on screen.
+        val sharp = liveScale != 1f || layerCoversView(exactScale = true)
+        if (!reusable || tail > MAX_TAIL_STROKES || (refresh && (tail > 0 || !sharp))) {
+            val maxTextureSize = minOf(canvas.maximumBitmapWidth, canvas.maximumBitmapHeight)
+            if (liveScale < 1f) {
+                // Zooming out keeps uncovering more of the page, so draw all of it now instead of in steps.
+                wholePage.set(0f, 0f, pageWidth, pageHeight)
+                val scale = wholePageInkScale(pageWidth, pageHeight, scaleX)
+                layer.record(strokes, hidden, wholePage, pageWidth, pageHeight, scale, scale, maxTextureSize)
+            } else {
+                layer.record(strokes, hidden, visiblePage, pageWidth, pageHeight, scaleX, scaleY, maxTextureSize)
+            }
+        } else if (!sharp) {
+            postDelayed(refreshLayerWhenIdle, SHARPEN_DELAY_MS)
         } else if (tail > 0) {
-            postDelayed(absorbTailWhenIdle, ABSORB_TAIL_DELAY_MS)
+            postDelayed(refreshLayerWhenIdle, ABSORB_TAIL_DELAY_MS)
         }
         return layer.strokeCount
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(absorbTailWhenIdle)
+        removeCallbacks(refreshLayerWhenIdle)
         layer.release()
         super.onDetachedFromWindow()
     }
@@ -880,13 +882,14 @@ private class FinishedInkView(context: Context) : View(context) {
     private companion object {
         const val MIN_LAYER_STROKES = 24
         const val MAX_TAIL_STROKES = 64
+        const val SHARPEN_DELAY_MS = 60L
         const val ABSORB_TAIL_DELAY_MS = 600L
     }
 }
 
 // Transform a separate display list while dragging, leaving the rest of the page untouched.
 private class MovingInkView(context: Context) : View(context) {
-    private val renderer = ViewStrokeRenderer(CanvasStrokeRenderer.create(), this)
+    private val strokeToView = Matrix()
     private var strokes: List<Stroke> = emptyList()
     var selected: Set<Int> = emptySet()
         private set
@@ -905,10 +908,9 @@ private class MovingInkView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        renderer.drawWithStrokes(canvas) { scope ->
-            canvas.withScale(width / pageWidth, height / pageHeight) {
-                selected.forEach { index -> strokes.getOrNull(index)?.let(scope::drawStroke) }
-            }
+        strokeToView.setScale(width / pageWidth, height / pageHeight)
+        canvas.withScale(width / pageWidth, height / pageHeight) {
+            selected.forEach { index -> strokes.getOrNull(index)?.let { InkPainter.draw(canvas, it, strokeToView) } }
         }
     }
 }

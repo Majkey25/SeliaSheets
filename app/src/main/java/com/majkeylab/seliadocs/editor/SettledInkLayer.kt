@@ -5,7 +5,6 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -17,7 +16,7 @@ import kotlin.math.sqrt
  * The display list is recorded once. Panning, pinching, and drawing a new stroke reuse the texture, so their
  * cost does not grow with the number of strokes on the page.
  */
-internal class SettledInkLayer(private val renderer: CanvasStrokeRenderer) {
+internal class SettledInkLayer {
     private val node = RenderNode("settled-ink").apply { setUseCompositingLayer(true, null) }
     private val strokeToLayer = Matrix()
     private var strokes: List<Stroke> = emptyList()
@@ -78,7 +77,7 @@ internal class SettledInkLayer(private val renderer: CanvasStrokeRenderer) {
                 if (index in hidden) return@forEachIndexed
                 val bounds = stroke.shape.computeBoundingBox() ?: return@forEachIndexed
                 if (bounds.xMax >= left && bounds.xMin <= right && bounds.yMax >= top && bounds.yMin <= bottom) {
-                    renderer.draw(canvas, stroke, strokeToLayer)
+                    InkPainter.draw(canvas, stroke, strokeToLayer)
                 }
             }
         } finally {
@@ -104,8 +103,9 @@ internal class SettledInkLayer(private val renderer: CanvasStrokeRenderer) {
     }
 
     private companion object {
-        const val MIN_REUSE_RATIO = 0.6f
-        const val MAX_REUSE_RATIO = 1.8f
+        // A pinch shows the texture stretched and gets a sharp one when it ends.
+        const val MIN_REUSE_RATIO = 0.25f
+        const val MAX_REUSE_RATIO = 4f
         const val EDGE_TOLERANCE = 1f
     }
 }
@@ -135,6 +135,10 @@ internal fun settledInkRegion(
     val vertical = range(visible.top * scaleY, visible.bottom * scaleY, marginY, pageHeight * scaleY)
     out.set(horizontal.first, vertical.first, horizontal.last, vertical.last)
 }
+
+/** The largest scale, up to [wanted], at which a layer of the whole page stays within the memory limit. */
+internal fun wholePageInkScale(pageWidth: Float, pageHeight: Float, wanted: Float): Float =
+    minOf(wanted, sqrt(MAX_LAYER_PIXELS / (pageWidth * pageHeight)))
 
 /** False when even the visible area alone would need an unreasonably large texture. */
 internal fun fitsSettledInkLayer(visible: RectF, scaleX: Float, scaleY: Float): Boolean =

@@ -122,13 +122,15 @@ class SettledInkLayerTest {
             view.scaleY = 0.25f
             view.setLiveViewport(0.25f, 0f, 0f)
         }
-        val settled = capture { view ->
+        capture { view ->
             view.scaleX = 1f
             view.scaleY = 1f
             view.x = 0f
             view.y = 0f
             view.layoutParams = FrameLayout.LayoutParams(PAGE_WIDTH, PAGE_HEIGHT)
         }
+        Thread.sleep(400)
+        val settled = capture { }
         val columns = 8
         val rows = 10
         repeat(columns * rows) { cell ->

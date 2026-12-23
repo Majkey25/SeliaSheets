@@ -105,8 +105,8 @@ internal fun StrokeEntity.hasSameInk(other: StrokeEntity): Boolean =
 /**
  * Decoded ink of the most recently used pages.
  *
- * Decoding builds a native mesh for every stroke. The editor calls [preload] on background threads before it
- * shows a page, so [decode] on the main thread only looks up finished strokes.
+ * Decoding builds a native mesh for every stroke, and the first drawing traces its outline. The editor calls
+ * [preload] on background threads before it shows a page, so the main thread only looks up finished strokes.
  */
 internal class PageInkCache(private val maxPages: Int = 1, private val maxStrokes: Int = Int.MAX_VALUE) {
     private class DecodedStroke(val source: StrokeEntity, val stroke: Stroke)
@@ -128,7 +128,7 @@ internal class PageInkCache(private val maxPages: Int = 1, private val maxStroke
     fun hasRoomFor(strokeCount: Int): Boolean =
         synchronized(pages) { (pages[shownPageId]?.size ?: 0) + strokeCount <= maxStrokes }
 
-    suspend fun preload(strokes: List<StrokeEntity>, parallelism: Int = 4) {
+    suspend fun preload(strokes: List<StrokeEntity>, parallelism: Int = 1) {
         val pageId = strokes.firstOrNull()?.pageId ?: return
         withContext(Dispatchers.Default.limitedParallelism(parallelism)) {
             val known = known(pageId)
@@ -137,7 +137,8 @@ internal class PageInkCache(private val maxPages: Int = 1, private val maxStroke
                     async {
                         batch.map { stroke ->
                             ensureActive()
-                            known.find(stroke) ?: DecodedStroke(stroke, stroke.toInkStroke())
+                            known.find(stroke)
+                                ?: DecodedStroke(stroke, stroke.toInkStroke()).also { InkPainter.prepare(it.stroke) }
                         }
                     }
                 }.awaitAll().flatten()
@@ -340,9 +341,11 @@ internal fun StrokeEntity.eraseSegments(
             }
         }
     if (erased.none { it }) return listOf(this)
-    return sampleRuns(samples, erased)
-        .filter { it.size >= 2 }
-        .map { run ->
+    val pieces = sampleRuns(samples, erased).filter { it.size >= 2 }
+    // Pieces keep the zIndex of their stroke and are ordered by ID, so ascending IDs preserve the drawing direction.
+    val ids = List(pieces.size) { idFactory() }.sorted()
+    return pieces
+        .mapIndexed { piece, run ->
             val inputs =
                 MutableStrokeInputBatch().apply {
                     run.forEach { sample ->
@@ -358,7 +361,7 @@ internal fun StrokeEntity.eraseSegments(
                         )
                     }
                 }
-            copy(id = idFactory(), inputs = InkCodec.encodeInputs(inputs))
+            copy(id = ids[piece], inputs = InkCodec.encodeInputs(inputs))
         }
 }
 
