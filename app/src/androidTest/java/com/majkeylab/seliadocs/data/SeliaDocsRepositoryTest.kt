@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -103,6 +104,86 @@ class SeliaDocsRepositoryTest {
             observer.cancelAndJoin()
             observed.close()
         }
+    }
+
+    @Test
+    fun strokeEditsKeepUntouchedInstancesAndMatchStoredRows() = runTest {
+        val page = repository.getPages(repository.createNotebook(request())).single()
+        repeat(4) { repository.addStroke(page.id, payload(it)) }
+        val loaded = requireNotNull(repository.getPageContent(page.id)).strokes
+
+        repository.addStroke(page.id, payload(4))
+        val added = requireNotNull(repository.getPageContent(page.id)).strokes
+        assertEquals(5, added.size)
+        loaded.zip(added).forEach { (before, after) -> assertSame(before, after) }
+
+        val changed = added.toMutableList().apply {
+            removeAt(1)
+            this[1] = this[1].copy(colorArgb = 1)
+            add(added[1].copy(id = "piece-b"))
+            add(added[1].copy(id = "piece-a"))
+        }
+        repository.replaceStrokes(page.id, changed)
+        val replaced = requireNotNull(repository.getPageContent(page.id)).strokes
+        assertStrokes(repository.getStrokes(page.id), replaced)
+        assertEquals(listOf(added[0].id, "piece-a", "piece-b", added[2].id, added[3].id, added[4].id), replaced.map { it.id })
+        assertEquals(1, replaced[3].colorArgb)
+        assertSame(added[0], replaced[0])
+
+        repository.replacePageContent(page.id, added, emptyList(), emptyList())
+        assertStrokes(added, repository.getStrokes(page.id))
+        assertStrokes(added, requireNotNull(repository.getPageContent(page.id)).strokes)
+    }
+
+    @Test
+    fun cachedPageContentFollowsEditsFromAnotherRepository() = runTest {
+        val page = repository.getPages(repository.createNotebook(request())).single()
+        repository.addStroke(page.id, payload(0))
+        val first = requireNotNull(repository.getPageContent(page.id))
+        val other = SeliaDocsRepository(database)
+
+        other.addStroke(page.id, payload(1))
+        other.updatePageText(page.id, "Written elsewhere")
+
+        val refreshed = requireNotNull(repository.getPageContent(page.id))
+        assertEquals(2, refreshed.strokes.size)
+        assertSame(first.strokes.single(), refreshed.strokes.first())
+        assertEquals("Written elsewhere", refreshed.blocks.single().text)
+    }
+
+    @Test
+    fun rejectedEditLeavesCachedContentEqualToTheStoredPage() = runTest {
+        val page = repository.getPages(repository.createNotebook(request())).single()
+        repository.addStroke(page.id, payload(0))
+        val stored = requireNotNull(repository.getPageContent(page.id)).strokes
+
+        val duplicateId = stored + stored.single().copy(zIndex = 1)
+        assertTrue(runCatching { repository.replaceStrokes(page.id, duplicateId) }.isFailure)
+        repository.addStroke(page.id, payload(1))
+
+        assertStrokes(repository.getStrokes(page.id), requireNotNull(repository.getPageContent(page.id)).strokes)
+        assertEquals(2, repository.getStrokes(page.id).size)
+    }
+
+    @Test
+    fun deletingMoreStrokesThanSqliteVariablesSucceeds() = runTest {
+        val page = repository.getPages(repository.createNotebook(request())).single()
+        val strokes = List(2_100) { index ->
+            StrokeEntity("s$index", page.id, index, "PRESSURE_PEN", 0, 4f, 0.1f, byteArrayOf(1))
+        }
+        repository.replaceStrokes(page.id, strokes)
+
+        repository.deleteStrokes(page.id, strokes.drop(1).mapTo(mutableSetOf(), StrokeEntity::id))
+
+        assertEquals(listOf("s0"), repository.getStrokes(page.id).map(StrokeEntity::id))
+        assertEquals(listOf("s0"), requireNotNull(repository.getPageContent(page.id)).strokes.map(StrokeEntity::id))
+    }
+
+    private fun payload(seed: Int) = StrokePayload("PRESSURE_PEN", seed, 4f, 0.1f, byteArrayOf(seed.toByte()))
+
+    private fun assertStrokes(expected: List<StrokeEntity>, actual: List<StrokeEntity>) {
+        assertEquals(expected.map { it.id }, actual.map { it.id })
+        expected.zip(actual).forEach { (left, right) -> assertTrue(left.id, left.hasSameContent(right)) }
     }
 
     @Test

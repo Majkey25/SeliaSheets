@@ -102,7 +102,7 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-val inkVersion = "1.1.0-alpha11"
+val inkVersion = "1.1.0-alpha14"
 
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
@@ -111,6 +111,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.ink:ink-authoring:$inkVersion")
     implementation("androidx.ink:ink-brush:$inkVersion")
+    implementation("androidx.ink:ink-geometry:$inkVersion")
     implementation("androidx.ink:ink-rendering:$inkVersion")
     implementation("androidx.ink:ink-storage:$inkVersion")
     implementation("androidx.ink:ink-strokes:$inkVersion")

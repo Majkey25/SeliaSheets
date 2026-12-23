@@ -1,10 +1,39 @@
 package com.majkeylab.seliadocs.editor
 
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
 internal data class PageViewport(
     val zoom: Float = 1f,
     val panX: Float = 0f,
     val panY: Float = 0f,
 )
+
+/**
+ * The page is laid out for [settled]. A running gesture changes only [live], which is drawn as a layer transform,
+ * so its frames need no composition, layout, or text measurement.
+ */
+@Stable
+internal class PageViewportState(initial: PageViewport) {
+    var settled by mutableStateOf(initial)
+        private set
+    var live by mutableStateOf(initial)
+        private set
+
+    val liveZoomRatio: Float
+        get() = live.zoom / settled.zoom
+
+    fun follow(viewport: PageViewport) {
+        live = viewport
+    }
+
+    fun settle(viewport: PageViewport = live) {
+        live = viewport
+        settled = viewport
+    }
+}
 
 internal fun canUpdatePageViewport(
     hasStylus: Boolean,

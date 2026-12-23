@@ -76,6 +76,9 @@ internal interface NotebookDao {
     @Query("SELECT * FROM pages WHERE id = :id")
     suspend fun getPage(id: String): PageEntity?
 
+    @Query("SELECT * FROM pages WHERE id = :id")
+    fun observePage(id: String): Flow<PageEntity?>
+
     @Query("SELECT * FROM pages WHERE notebookId = :notebookId ORDER BY pageIndex")
     suspend fun getPages(notebookId: String): List<PageEntity>
 

@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Point
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.models.selection.SelectionBoundary
@@ -13,6 +14,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -106,6 +108,10 @@ class PdfRenderService : Service() {
             override fun renderPage(
                 pdf: ParcelFileDescriptor,
                 pageIndex: Int,
+                pageWidth: Int,
+                pageHeight: Int,
+                left: Int,
+                top: Int,
                 width: Int,
                 height: Int,
                 output: ParcelFileDescriptor,
@@ -113,20 +119,29 @@ class PdfRenderService : Service() {
                 runOperation {
                         pdf.use { pdfDescriptor ->
                             output.use { outputDescriptor ->
-                                require(
-                                    width in 1..PdfProtocol.MAX_RENDER_DIMENSION &&
-                                        height in 1..PdfProtocol.MAX_RENDER_DIMENSION &&
-                                        width.toLong() * height <= PdfProtocol.MAX_RENDER_PIXELS,
-                                ) { PdfProtocol.ERROR_LIMIT }
+                                val area = PdfRenderArea(pageWidth, pageHeight, left, top, width, height)
+                                require(area.isAllowed()) { PdfProtocol.ERROR_LIMIT }
                                 PdfRenderer(pdfDescriptor).use { renderer ->
                                     require(pageIndex in 0 until renderer.pageCount) { PdfProtocol.ERROR_INVALID }
                                     renderer.openPage(pageIndex).use { page ->
                                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                                         try {
                                             bitmap.eraseColor(Color.WHITE)
-                                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                            val transform =
+                                                if (area.isWholePage) {
+                                                    null
+                                                } else {
+                                                    Matrix().apply {
+                                                        setScale(pageWidth.toFloat() / page.width, pageHeight.toFloat() / page.height)
+                                                        postTranslate(-left.toFloat(), -top.toFloat())
+                                                    }
+                                                }
+                                            page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                            val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+                                            bitmap.copyPixelsToBuffer(pixels)
+                                            pixels.flip()
                                             FileOutputStream(outputDescriptor.fileDescriptor).use { stream ->
-                                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                                                while (pixels.hasRemaining()) stream.channel.write(pixels)
                                             }
                                         } finally {
                                             bitmap.recycle()

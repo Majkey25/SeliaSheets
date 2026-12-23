@@ -1234,6 +1234,7 @@ private fun EditorScreen(
                         VerticalDivider()
                         PageCanvas(
                             inkCanvases = inkCanvases,
+                            inkCache = viewModel.inkCache,
                             page = state.selectedPage,
                             pageNumber = state.pages.indexOf(state.selectedPage) + 1,
                             pageCount = state.pages.size,
@@ -1284,6 +1285,7 @@ private fun EditorScreen(
                             },
                             onTextPlacementFinished = finishInlineText,
                             loadPdfPage = viewModel::renderPdfPage,
+                            loadPdfArea = viewModel::renderPdfArea,
                             onCommitInkTransform = { transform ->
                                 viewModel.transformSelectedStrokes(
                                     transform.scale,
@@ -1308,6 +1310,7 @@ private fun EditorScreen(
                         }
                         PageCanvas(
                             inkCanvases = inkCanvases,
+                            inkCache = viewModel.inkCache,
                             page = state.selectedPage,
                             pageNumber = state.pages.indexOf(state.selectedPage) + 1,
                             pageCount = state.pages.size,
@@ -1358,6 +1361,7 @@ private fun EditorScreen(
                             },
                             onTextPlacementFinished = finishInlineText,
                             loadPdfPage = viewModel::renderPdfPage,
+                            loadPdfArea = viewModel::renderPdfArea,
                             onCommitInkTransform = { transform ->
                                 viewModel.transformSelectedStrokes(
                                     transform.scale,

@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 internal interface PageDao {
     @Transaction
     @Query("SELECT * FROM pages WHERE id = :pageId")
-    fun observePageContent(pageId: String): Flow<PageContentSnapshot?>
+    suspend fun getPageContent(pageId: String): PageContentSnapshot?
 
     @Insert
     suspend fun insertStroke(stroke: StrokeEntity)
@@ -21,30 +21,27 @@ internal interface PageDao {
     suspend fun insertStrokes(strokes: List<StrokeEntity>)
 
     @Update
-    suspend fun updateStroke(stroke: StrokeEntity)
+    suspend fun updateStrokes(strokes: List<StrokeEntity>)
 
-    @Delete
-    suspend fun deleteStroke(stroke: StrokeEntity)
-
-    @Query("SELECT * FROM strokes WHERE pageId IN (SELECT id FROM pages WHERE notebookId = :notebookId) ORDER BY zIndex")
+    @Query("SELECT * FROM strokes WHERE pageId IN (SELECT id FROM pages WHERE notebookId = :notebookId) ORDER BY zIndex, id")
     suspend fun getStrokesForNotebook(notebookId: String): List<StrokeEntity>
 
     @Query("SELECT id FROM strokes")
     suspend fun getAllStrokeIds(): List<String>
 
-    @Query("SELECT * FROM strokes WHERE pageId = :pageId ORDER BY zIndex")
+    @Query("SELECT * FROM strokes WHERE pageId = :pageId ORDER BY zIndex, id")
     suspend fun getStrokes(pageId: String): List<StrokeEntity>
 
     @Query("SELECT MAX(zIndex) FROM strokes WHERE pageId = :pageId")
     suspend fun getMaxStrokeZIndex(pageId: String): Int?
 
     @Query("DELETE FROM strokes WHERE pageId = :pageId AND id IN (:ids)")
-    suspend fun deleteStrokes(pageId: String, ids: Set<String>)
+    suspend fun deleteStrokes(pageId: String, ids: List<String>)
 
     @Query("DELETE FROM strokes WHERE pageId = :pageId")
     suspend fun deleteStrokes(pageId: String)
 
-    @Query("SELECT * FROM strokes WHERE pageId = :pageId ORDER BY zIndex")
+    @Query("SELECT * FROM strokes WHERE pageId = :pageId ORDER BY zIndex, id")
     fun observeStrokes(pageId: String): Flow<List<StrokeEntity>>
 
     @Insert

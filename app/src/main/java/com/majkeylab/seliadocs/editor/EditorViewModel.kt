@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.ink.strokes.Stroke
@@ -23,6 +24,7 @@ import com.majkeylab.seliadocs.data.NotebookEntity
 import com.majkeylab.seliadocs.data.PageEntity
 import com.majkeylab.seliadocs.data.PageTextMatch
 import com.majkeylab.seliadocs.data.PdfSourceEntity
+import com.majkeylab.seliadocs.data.STROKE_ORDER
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
 import com.majkeylab.seliadocs.data.StrokeEntity
@@ -32,6 +34,7 @@ import com.majkeylab.seliadocs.documents.WordTextImporter
 import com.majkeylab.seliadocs.documents.PowerPointImporter
 import com.majkeylab.seliadocs.documents.PlainTextImporter
 import com.majkeylab.seliadocs.pdf.PdfImporter
+import com.majkeylab.seliadocs.pdf.PdfRenderArea
 import com.majkeylab.seliadocs.pdf.PdfSandboxClient
 import com.majkeylab.seliadocs.pdf.PdfTextSelection
 import com.majkeylab.seliadocs.pdf.PdfTextSelector
@@ -140,6 +143,8 @@ private data class EditorContent(
     val selectedPageContentRevision: Long = 0L,
 )
 
+private data class PdfPageKey(val pageId: String, val width: Int, val height: Int)
+
 private data class EditorStructure(
     val chapters: List<ChapterEntity>,
     val pdfSources: List<PdfSourceEntity>,
@@ -167,13 +172,7 @@ internal fun estimatePageSnapshotWeight(
 ): Int {
     val fixedBytes =
         (strokes.size.toLong() + elements.size + blocks.size) * PAGE_HISTORY_ENTITY_OVERHEAD_BYTES
-    val strokeBytes =
-        strokes.sumOf { stroke ->
-            stroke.inputs.size.toLong() +
-                stroke.id.estimatedBytes() +
-                stroke.pageId.estimatedBytes() +
-                stroke.brushKind.estimatedBytes()
-        }
+    val strokeBytes = strokes.sumOf { it.estimatedBytes() }
     val elementBytes =
         elements.sumOf { element ->
             element.id.estimatedBytes() +
@@ -204,10 +203,27 @@ internal fun saturatePageSnapshotWeight(bytes: Long): Int {
     return bytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
+/** Unchanged strokes are the same instances in every snapshot, so the history stores their ink once. */
+private object SharedStrokeWeight : SharedWeight<PageSnapshot> {
+    override fun parts(value: PageSnapshot): List<Any> = value.strokes
+
+    override fun weight(part: Any): Int =
+        saturatePageSnapshotWeight(PAGE_HISTORY_ENTITY_OVERHEAD_BYTES + (part as StrokeEntity).estimatedBytes())
+}
+
+private fun PageSnapshot.ownWeight(): Int =
+    saturatePageSnapshotWeight(
+        estimatePageSnapshotWeight(emptyList(), elements, blocks) + strokes.size * PAGE_HISTORY_REFERENCE_BYTES,
+    )
+
+private fun StrokeEntity.estimatedBytes(): Long =
+    inputs.size + id.estimatedBytes() + pageId.estimatedBytes() + brushKind.estimatedBytes()
+
 private fun String?.estimatedBytes(): Long = orEmpty().length * PAGE_HISTORY_BYTES_PER_CHAR
 
 private const val PAGE_HISTORY_BYTES_PER_CHAR = 2L
 private const val PAGE_HISTORY_ENTITY_OVERHEAD_BYTES = 64L
+private const val PAGE_HISTORY_REFERENCE_BYTES = 4L
 private const val NOTEBOOK_SEARCH_LIMIT = 100
 
 internal data class PagePreviewData(
@@ -362,10 +378,16 @@ internal class EditorViewModel(
         PageHistoryStore<PageSnapshot>(
             maxPages = PAGE_HISTORY_MAX_PAGES,
             maxWeight = PAGE_HISTORY_MAX_BYTES,
-            weightOf = { snapshot ->
-                estimatePageSnapshotWeight(snapshot.strokes, snapshot.elements, snapshot.blocks)
-            },
+            shared = SharedStrokeWeight,
+            weightOf = PageSnapshot::ownWeight,
         )
+    val inkCache = PageInkCache(INK_CACHE_PAGES, INK_CACHE_STROKES)
+    private var neighborPreload: Job? = null
+    private var shownPdfPage: PdfPageKey? = null
+    private val pdfPages =
+        object : LruCache<PdfPageKey, ImageBitmap>(PDF_CACHE_KIBIBYTES) {
+            override fun sizeOf(key: PdfPageKey, value: ImageBitmap): Int = value.width * value.height / 256
+        }
     private val pages =
         repository.observePages(notebookId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -389,6 +411,8 @@ internal class EditorViewModel(
                 flowOf(EditorContent(emptyList(), emptyList(), emptyList(), emptyList()))
             } else {
                 repository.observePageContent(pageId).map { snapshot ->
+                    preloadInk(snapshot?.strokes.orEmpty())
+                    preloadNeighbors(pageId)
                     EditorContent(
                         pages = emptyList(),
                         strokes = snapshot?.strokes.orEmpty(),
@@ -695,7 +719,7 @@ internal class EditorViewModel(
                                 // Leave room for the round ends of the two remaining pieces.
                                 stroke.eraseSegments(points, radius + stroke.size / 2f) { UUID.randomUUID().toString() }
                             }
-                            .mapIndexed { index, stroke -> stroke.copy(zIndex = index) }
+                            .sortedWith(STROKE_ORDER)
                     }
                 }
             }
@@ -1612,22 +1636,40 @@ internal class EditorViewModel(
                 val pageIndex = page.pdfPageIndex ?: return@let null
                 pdfSandbox.renderPage(assets.requireFile(source.assetId), pageIndex, 150, 200).asImageBitmap()
             }
+        val content = repository.getPageContent(pageId, retain = false)
         return PagePreviewData(
-            strokes = repository.getStrokes(pageId),
-            elements = repository.getElements(pageId),
-            blocks = repository.getBlocks(pageId),
+            strokes = content?.strokes.orEmpty(),
+            elements = content?.elements.orEmpty(),
+            blocks = content?.blocks.orEmpty(),
             pdfBackground = pdfBackground,
         )
     }
 
     suspend fun renderPdfPage(pageId: String, width: Int, height: Int): ImageBitmap? {
         val page = state.value.pages.firstOrNull { it.id == pageId } ?: return null
+        shownPdfPage = PdfPageKey(page.id, width, height)
+        return renderPdfPage(page, width, height)
+    }
+
+    /** One zoomed-in part of a page. It changes with every pan, so it is not worth caching. */
+    suspend fun renderPdfArea(pageId: String, area: PdfRenderArea): ImageBitmap? {
+        val page = state.value.pages.firstOrNull { it.id == pageId } ?: return null
+        val source = repository.getPdfSource(page.pdfSourceId ?: return null)
+        return pdfSandbox
+            .renderArea(assets.requireFile(source.assetId), page.pdfPageIndex ?: return null, area)
+            .asImageBitmap()
+    }
+
+    private suspend fun renderPdfPage(page: PageEntity, width: Int, height: Int): ImageBitmap? {
         val sourceId = page.pdfSourceId ?: return null
-        val source = repository.getPdfSource(sourceId)
         val pageIndex = page.pdfPageIndex ?: return null
+        val key = PdfPageKey(page.id, width, height)
+        pdfPages[key]?.let { return it }
+        val source = repository.getPdfSource(sourceId)
         return pdfSandbox
             .renderPage(assets.requireFile(source.assetId), pageIndex, width, height)
             .asImageBitmap()
+            .also { pdfPages.put(key, it) }
     }
 
     fun cleanSelectedShape(kind: ShapeKind) {
@@ -2026,12 +2068,50 @@ internal class EditorViewModel(
         controls.value = controls.value.copy(canUndo = history.canUndo, canRedo = history.canRedo)
     }
 
-    private suspend fun snapshot(pageId: String): PageSnapshot =
-        PageSnapshot(
-            repository.getStrokes(pageId),
-            repository.getElements(pageId),
-            repository.getBlocks(pageId),
-        )
+    private suspend fun snapshot(pageId: String): PageSnapshot {
+        val content = repository.getPageContent(pageId)
+        return PageSnapshot(content?.strokes.orEmpty(), content?.elements.orEmpty(), content?.blocks.orEmpty())
+    }
+
+    /** Reads and decodes the pages next to [pageId], so turning a page needs no further ink work. */
+    private fun preloadNeighbors(pageId: String) {
+        neighborPreload?.cancel()
+        neighborPreload = viewModelScope.launch {
+            delay(NEIGHBOR_PRELOAD_DELAY_MS)
+            val notebookPages = pages.value
+            val index = notebookPages.indexOfFirst { it.id == pageId }
+            if (index < 0) return@launch
+            listOf(index + 1, index - 1).mapNotNull(notebookPages::getOrNull).forEach { neighbor ->
+                val strokes = repository.getPageContent(neighbor.id)?.strokes.orEmpty()
+                if (strokes.size <= NEIGHBOR_PRELOAD_MAX_STROKES) preloadInk(strokes, NEIGHBOR_PRELOAD_PARALLELISM)
+                preloadPdfPage(neighbor, notebookPages[index])
+            }
+        }
+    }
+
+    private suspend fun preloadPdfPage(neighbor: PageEntity, shown: PageEntity) {
+        val size = shownPdfPage?.takeIf { it.pageId == shown.id } ?: return
+        if (neighbor.widthPoints != shown.widthPoints || neighbor.heightPoints != shown.heightPoints) return
+        try {
+            renderPdfPage(neighbor, size.width, size.height)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // The page reports its own render error when the user opens it.
+            Log.w(TAG, "PDF page could not be preloaded", failure)
+        }
+    }
+
+    private suspend fun preloadInk(strokes: List<StrokeEntity>, parallelism: Int = INK_PRELOAD_PARALLELISM) {
+        try {
+            inkCache.preload(strokes, parallelism)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // The canvas decodes whatever is missing and reports the damaged stroke there.
+            Log.w(TAG, "Ink could not be preloaded", failure)
+        }
+    }
 
     private fun mutate(
         cancelRecognition: Boolean = true,
@@ -2183,7 +2263,7 @@ internal class EditorViewModel(
         pendingRecognitionLanguage = null
         if (strokeIds.isEmpty() || state.value.selectedPage?.id != pageId) return null
         val page = repository.getPages(notebookId).firstOrNull { it.id == pageId } ?: return null
-        val strokesById = repository.getStrokes(pageId).associateBy(StrokeEntity::id)
+        val strokesById = snapshot(pageId).strokes.associateBy(StrokeEntity::id)
         val sourceStrokes = strokeIds.map { strokesById[it] ?: return null }
         val sources = sourceStrokes.map { it.recognitionSource() }
         val payload = recognitionPayload(page, sourceStrokes) ?: return null
@@ -2253,7 +2333,7 @@ internal class EditorViewModel(
         ) {
             return false
         }
-        val strokesById = repository.getStrokes(capture.request.pageId).associateBy(StrokeEntity::id)
+        val strokesById = snapshot(capture.request.pageId).strokes.associateBy(StrokeEntity::id)
         return capture.sources.all { source ->
             strokesById[source.id]?.let(source::matches) == true
         } &&
@@ -2514,6 +2594,13 @@ internal class EditorViewModel(
         const val DEFAULT_CHAPTER_COLOR = 0xFF3156D9.toInt()
         const val PAGE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
         const val PAGE_HISTORY_MAX_PAGES = 4
+        const val PDF_CACHE_KIBIBYTES = 48 * 1024
+        const val INK_CACHE_PAGES = 3
+        const val INK_CACHE_STROKES = 6_000
+        const val INK_PRELOAD_PARALLELISM = 4
+        const val NEIGHBOR_PRELOAD_DELAY_MS = 150L
+        const val NEIGHBOR_PRELOAD_PARALLELISM = 2
+        const val NEIGHBOR_PRELOAD_MAX_STROKES = 3_000
         const val SMART_SHAPE_PREVIEW_MS = 900L
         const val RECOGNITION_DEBOUNCE_MS = 1_000L
         const val MAX_RECOGNITION_STROKES = 32

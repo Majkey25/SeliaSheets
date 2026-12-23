@@ -27,6 +27,29 @@ class PageViewportTest {
     }
 
     @Test
+    fun gestureChangesOnlyTheLiveViewportUntilItSettles() {
+        val state = PageViewportState(PageViewport(zoom = 2f, panX = 10f))
+        state.follow(PageViewport(zoom = 3f, panX = 25f))
+        assertEquals(PageViewport(zoom = 2f, panX = 10f), state.settled)
+        assertEquals(1.5f, state.liveZoomRatio, 0.001f)
+        state.settle()
+        assertEquals(PageViewport(zoom = 3f, panX = 25f), state.settled)
+        assertEquals(1f, state.liveZoomRatio, 0f)
+    }
+
+    @Test
+    fun sharpPdfAreaCoversTheVisiblePartOfAZoomedPage() {
+        assertEquals(null, visiblePdfArea(PageViewport(), 500f, 700f, 500f, 700f))
+        val middle = requireNotNull(visiblePdfArea(PageViewport(zoom = 3f), 500f, 700f, 500f, 700f))
+        assertEquals(1_500 to 2_100, middle.pageWidth to middle.pageHeight)
+        assertTrue(middle.left in 400..500 && middle.left + middle.width in 1_000..1_100)
+        assertTrue(middle.top in 600..700 && middle.top + middle.height in 1_400..1_500)
+        val corner = requireNotNull(visiblePdfArea(PageViewport(3f, 500f, 700f), 500f, 700f, 500f, 700f))
+        assertEquals(0 to 0, corner.left to corner.top)
+        assertTrue(corner.width >= 500 && corner.height >= 700 && corner.isAllowed())
+    }
+
+    @Test
     fun zoomKeepsGestureFocusStable() {
         val result =
             updatePageViewport(

@@ -1,9 +1,19 @@
 package com.majkeylab.seliadocs.editor
 
+import java.util.IdentityHashMap
+
+/** Parts that successive states share by identity. The history charges each retained part once. */
+internal interface SharedWeight<T> {
+    fun parts(value: T): List<Any>
+
+    fun weight(part: Any): Int
+}
+
 internal class PageHistory<T>(
     initial: T,
     private val limit: Int = 100,
     private val maxWeight: Int = Int.MAX_VALUE,
+    private val shared: SharedWeight<T>? = null,
     private val weightOf: (T) -> Int = { 0 },
 ) {
     private data class Entry<T>(val value: T, val weight: Int)
@@ -14,8 +24,9 @@ internal class PageHistory<T>(
 
     private val undo = ArrayDeque<Entry<T>>()
     private val redo = ArrayDeque<Entry<T>>()
-    private var currentEntry = entry(initial)
-    private var retainedWeight = currentEntry.weight.toLong()
+    private val sharedCounts = IdentityHashMap<Any, Int>()
+    private var retainedWeight = 0L
+    private var currentEntry = retain(initial)
 
     val current: T
         get() = currentEntry.value
@@ -27,28 +38,25 @@ internal class PageHistory<T>(
         get() = redo.isNotEmpty()
 
     fun push(value: T) {
-        val next = entry(value)
+        val next = retain(value)
         clear(redo)
         undo.addLast(currentEntry)
         currentEntry = next
-        retainedWeight += next.weight
         trimUndo()
     }
 
     fun amend(transform: (T) -> T) {
-        val amendedCurrent = entry(transform(current))
-        val amendedUndo = undo.map { entry(transform(it.value)) }
-        val amendedRedo = redo.map { entry(transform(it.value)) }
-        currentEntry = amendedCurrent
-        undo.clear()
-        undo.addAll(amendedUndo)
-        redo.clear()
-        redo.addAll(amendedRedo)
-        retainedWeight = currentEntry.weight.toLong() + undo.sumOf { it.weight.toLong() } + redo.sumOf { it.weight.toLong() }
+        val amendedCurrent = transform(current)
+        val amendedUndo = undo.map { transform(it.value) }
+        val amendedRedo = redo.map { transform(it.value) }
+        clear(undo)
+        clear(redo)
+        release(currentEntry)
+        currentEntry = retain(amendedCurrent)
+        amendedUndo.forEach { undo.addLast(retain(it)) }
+        amendedRedo.forEach { redo.addLast(retain(it)) }
         trimUndo()
-        while (redo.isNotEmpty() && retainedWeight > maxWeight) {
-            retainedWeight -= redo.removeFirst().weight
-        }
+        while (redo.isNotEmpty() && retainedWeight > maxWeight) release(redo.removeFirst())
     }
 
     fun undo(): T? {
@@ -87,19 +95,42 @@ internal class PageHistory<T>(
         return next
     }
 
-    private fun entry(value: T): Entry<T> {
+    private fun retain(value: T): Entry<T> {
         val weight = weightOf(value)
         require(weight >= 0)
+        retainedWeight += weight
+        shared?.let { source ->
+            source.parts(value).forEach { part ->
+                val count = sharedCounts[part] ?: 0
+                if (count == 0) retainedWeight += source.weight(part)
+                sharedCounts[part] = count + 1
+            }
+        }
         return Entry(value, weight)
     }
 
+    private fun release(entry: Entry<T>) {
+        retainedWeight -= entry.weight
+        shared?.let { source ->
+            source.parts(entry.value).forEach { part ->
+                val count = checkNotNull(sharedCounts[part])
+                if (count == 1) {
+                    sharedCounts.remove(part)
+                    retainedWeight -= source.weight(part)
+                } else {
+                    sharedCounts[part] = count - 1
+                }
+            }
+        }
+    }
+
     private fun clear(entries: ArrayDeque<Entry<T>>) {
-        while (entries.isNotEmpty()) retainedWeight -= entries.removeLast().weight
+        while (entries.isNotEmpty()) release(entries.removeLast())
     }
 
     private fun trimUndo() {
         while (undo.isNotEmpty() && (undo.size > limit || retainedWeight > maxWeight.toLong())) {
-            retainedWeight -= undo.removeFirst().weight
+            release(undo.removeFirst())
         }
     }
 }

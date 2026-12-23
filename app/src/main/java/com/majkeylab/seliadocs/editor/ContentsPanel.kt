@@ -1,5 +1,7 @@
 package com.majkeylab.seliadocs.editor
 
+import android.graphics.Bitmap
+import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,9 +50,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -62,13 +66,29 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.ink.strokes.StrokeInput
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.ChapterEntity
 import com.majkeylab.seliadocs.data.ElementKind
 import com.majkeylab.seliadocs.data.PageEntity
 import com.majkeylab.seliadocs.data.PaperTemplate
+import com.majkeylab.seliadocs.data.StrokeEntity
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private val MINIATURE_WIDTH = 50.dp
+private val MINIATURE_HEIGHT = 66.dp
+private const val MAX_THUMBNAILS = 96
+private const val THUMBNAIL_REFRESH_DELAY_MS = 400L
+
+private fun recentThumbnails(): MutableMap<Pair<String, Long>, PageThumbnail> =
+    object : LinkedHashMap<Pair<String, Long>, PageThumbnail>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Long>, PageThumbnail>): Boolean =
+            size > MAX_THUMBNAILS
+    }
 
 @Composable
 internal fun PageLocationBar(
@@ -144,6 +164,7 @@ internal fun ContentsPanel(
     var previewPage by remember(state.selectedPage?.id, state.selectedPage?.pageIndex, pageCount) {
         mutableFloatStateOf(((state.selectedPage?.pageIndex ?: 0) + 1).toFloat())
     }
+    val thumbnails = remember { recentThumbnails() }
     val previewNumber = previewPage.roundToInt().coerceIn(1, maxOf(1, pageCount))
     val visiblePages = if (bookmarksOnly) state.pages.filter(PageEntity::bookmarked) else state.pages
     if (jumpOpen) {
@@ -295,7 +316,7 @@ internal fun ContentsPanel(
         if (unfiled.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.unfiled), null) }
             items(unfiled, key = PageEntity::id) { page ->
-                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, loadPagePreview, enabled)
+                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, thumbnails, loadPagePreview, enabled)
             }
         }
         state.chapters.forEach { chapter ->
@@ -305,7 +326,7 @@ internal fun ContentsPanel(
                 SectionHeader(chapter.title, Color(chapter.colorArgb), onDelete = { deleteChapter = chapter }, enabled = enabled)
             }
             items(chapterPages, key = PageEntity::id) { page ->
-                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, loadPagePreview, enabled)
+                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, thumbnails, loadPagePreview, enabled)
             }
         }
     }
@@ -363,24 +384,68 @@ private fun SectionHeader(title: String, color: Color?, onDelete: (() -> Unit)? 
     }
 }
 
+/** A page preview whose ink is already an image, so scrolling the list does not read or trace strokes. */
+private class PageThumbnail(val content: PagePreviewData, val ink: ImageBitmap?)
+
+private fun thumbnailInk(page: PageEntity, strokes: List<StrokeEntity>, size: IntSize, strokeWidth: Float): ImageBitmap? {
+    if (strokes.isEmpty() || size.width <= 0 || size.height <= 0) return null
+    val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val scaleX = size.width.toFloat() / page.widthPoints
+    val scaleY = size.height.toFloat() / page.heightPoints
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF27292D.toInt()
+        style = Paint.Style.STROKE
+        this.strokeWidth = strokeWidth
+    }
+    val path = android.graphics.Path()
+    val input = StrokeInput()
+    strokes.forEach { stroke ->
+        val inputs = runCatching { InkCodec.decodeInputs(stroke.inputs) }.getOrNull() ?: return@forEach
+        path.rewind()
+        repeat(inputs.size) { index ->
+            inputs.populate(index, input)
+            if (index == 0) path.moveTo(input.x * scaleX, input.y * scaleY) else path.lineTo(input.x * scaleX, input.y * scaleY)
+        }
+        canvas.drawPath(path, paint)
+    }
+    return bitmap.asImageBitmap()
+}
+
 @Composable
 private fun PageMiniature(
     page: PageEntity,
     revision: Long,
+    thumbnails: MutableMap<Pair<String, Long>, PageThumbnail>,
     loadPreview: suspend (String) -> PagePreviewData,
 ) {
-    val preview by
-        produceState<PagePreviewData?>(null, page.id, revision) {
-            value = runCatching { loadPreview(page.id) }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
+    val density = LocalDensity.current
+    val pixels = with(density) { IntSize(MINIATURE_WIDTH.roundToPx(), MINIATURE_HEIGHT.roundToPx()) }
+    val strokeWidth = with(density) { 0.8.dp.toPx() }
+    val key = page.id to revision
+    val thumbnail by
+        produceState(thumbnails[key], key, pixels) {
+            thumbnails[key]?.let {
+                value = it
+                return@produceState
+            }
+            // The page being written on changes with every stroke; wait for a pause before drawing it again.
+            if (value != null) delay(THUMBNAIL_REFRESH_DELAY_MS)
+            val loaded = runCatching {
+                val content = loadPreview(page.id)
+                val ink = withContext(Dispatchers.Default) { thumbnailInk(page, content.strokes, pixels, strokeWidth) }
+                PageThumbnail(content.copy(strokes = emptyList()), ink)
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            loaded?.let { thumbnails[key] = it }
+            value = loaded
         }
+    val preview = thumbnail?.content
     val description = stringResource(R.string.page_preview_description, page.pageIndex + 1)
     Surface(
         color = Color(0xFFFFFEFA),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD5D7DC)),
         modifier =
-            Modifier.size(50.dp, 66.dp).semantics {
+            Modifier.size(MINIATURE_WIDTH, MINIATURE_HEIGHT).semantics {
                 contentDescription = description
             },
     ) {
@@ -442,16 +507,7 @@ private fun PageMiniature(
                         style = if (kind == ElementKind.IMAGE) androidx.compose.ui.graphics.drawscope.Fill else Stroke(0.7.dp.toPx()),
                     )
                 }
-                preview?.strokes.orEmpty().forEach { stroke ->
-                    val points = runCatching { stroke.toStrokePath().points }.getOrDefault(emptyList())
-                    if (points.isNotEmpty()) {
-                        val path = Path().apply {
-                            moveTo(points.first().x * scaleX, points.first().y * scaleY)
-                            points.drop(1).forEach { point -> lineTo(point.x * scaleX, point.y * scaleY) }
-                        }
-                        drawPath(path, Color(0xFF27292D), style = Stroke(0.8.dp.toPx()))
-                    }
-                }
+                thumbnail?.ink?.let { drawImage(it) }
             }
             val text = preview?.blocks.orEmpty().joinToString("\n") { it.text.orEmpty() }.take(160)
             if (text.isNotEmpty()) {
@@ -486,6 +542,7 @@ private fun ContentsPageRow(
     onMovePage: (pageId: String, offset: Int) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (PageEntity) -> Unit,
+    thumbnails: MutableMap<Pair<String, Long>, PageThumbnail>,
     loadPagePreview: suspend (String) -> PagePreviewData,
     enabled: Boolean,
 ) {
@@ -511,6 +568,7 @@ private fun ContentsPageRow(
             PageMiniature(
                 page = page,
                 revision = page.updatedAt,
+                thumbnails = thumbnails,
                 loadPreview = loadPagePreview,
             )
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
