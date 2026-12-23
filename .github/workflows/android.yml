@@ -76,6 +76,7 @@ jobs:
           arch: x86_64
           profile: pixel_4
           script: |
+            sh .github/scripts/restart_android_runtime.sh
             adb shell getprop dalvik.vm.heapsize
             adb shell getprop dalvik.vm.heapgrowthlimit
             adb shell dumpsys webviewupdate

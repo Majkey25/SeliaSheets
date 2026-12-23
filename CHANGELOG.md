@@ -21,6 +21,7 @@ All notable changes to SeliaSheets are documented here.
 ### Fixed
 
 * Keep up to 100 Undo steps on crowded pages. Each step used to store a full copy of the page, so a full page could keep only a few.
+* Keep the first pen stroke when the pen lands while your fingers still zoom or move the page, and put it under the pen.
 * Delete selections of more than 999 strokes on Android 10 and 11.
 * Keep resized or rotated handwriting in its new place while the change is saved.
 * Restore backups of large libraries and pages with many photos. The app could create such a backup and then refuse to restore it.

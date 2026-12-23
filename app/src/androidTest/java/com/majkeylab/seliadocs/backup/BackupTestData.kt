@@ -29,9 +29,9 @@ internal fun validTestStrokePayload(): StrokePayload {
     )
 }
 
-internal fun testPng(color: Int): ByteArray {
-    val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-    bitmap.setPixel(0, 0, color)
+internal fun testPng(color: Int, size: Int = 1): ByteArray {
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(color)
     return ByteArrayOutputStream().use { output ->
         check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
         bitmap.recycle()

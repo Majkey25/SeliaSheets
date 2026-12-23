@@ -90,13 +90,13 @@ internal class InkCanvasView @JvmOverloads constructor(
     private val viewportInputTransform = Matrix()
     private val liveBounds = Rect()
     private val visibleArea = RectF()
-    // Compose offsets input to this view's on-screen corner but does not undo a gesture's scale. Counting the scale
-    // as part of the size keeps a pen that lands during a pinch correct before and after the next layout.
-    private var liveZoomRatio = 1f
+    // Input arrives in screen pixels from this view's corner. Counting a running zoom as part of the size keeps
+    // a pen that lands during a pinch correct before and after the next layout.
+    private var inputScale = 1f
     private val inputWidth: Float
-        get() = width.coerceAtLeast(1) * liveZoomRatio
+        get() = width.coerceAtLeast(1) * inputScale
     private val inputHeight: Float
-        get() = height.coerceAtLeast(1) * liveZoomRatio
+        get() = height.coerceAtLeast(1) * inputScale
     private var viewportWidth = 0
     private var viewportHeight = 0
     private var viewportPanX = 0f
@@ -221,8 +221,6 @@ internal class InkCanvasView @JvmOverloads constructor(
     fun setLiveViewport(zoomRatio: Float, panX: Float, panY: Float) {
         require(zoomRatio.isFinite() && zoomRatio > 0f && panX.isFinite() && panY.isFinite())
         if (viewportWidth <= 0 || viewportHeight <= 0) return
-        // The size is rounded to whole pixels, so a smaller change would not lead to a new layout.
-        liveZoomRatio = if (abs(zoomRatio - 1f) * maxOf(width, height) < 1f) 1f else zoomRatio
         val left = ((width * zoomRatio - viewportWidth) / 2f - panX) / zoomRatio
         val top = ((height * zoomRatio - viewportHeight) / 2f - panY) / zoomRatio
         visibleArea.set(left, top, left + viewportWidth / zoomRatio, top + viewportHeight / zoomRatio)
@@ -259,7 +257,7 @@ internal class InkCanvasView @JvmOverloads constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         inProgressView.layout(liveBounds.left, liveBounds.top, liveBounds.right, liveBounds.bottom)
-        liveZoomRatio = 1f
+        inputScale = 1f
         visibleArea.set(liveBounds)
         finishedView.setVisibleArea(visibleArea, 1f)
         // Zoom moves the viewport over the page without reallocating the live render buffers.
@@ -281,6 +279,22 @@ internal class InkCanvasView @JvmOverloads constructor(
             addRect(0f, pageTop, pageLeft, pageBottom, Path.Direction.CW)
             addRect(pageRight, pageTop, w, pageBottom, Path.Direction.CW)
         }
+    }
+
+    /** Sets how large this view is drawn on the screen compared to its laid-out size. */
+    fun setInputScale(scale: Float) {
+        require(scale.isFinite() && scale > 0f)
+        // The size is rounded to whole pixels, so a smaller change would not lead to a new layout.
+        inputScale = if (abs(scale - 1f) * maxOf(width, height) < 1f) 1f else scale
+    }
+
+    /** How many touch gestures have started on this view. */
+    var touchGestureCount = 0
+        private set
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchGestureCount++
+        return super.dispatchTouchEvent(event)
     }
 
     fun dispatchScreenMotionEvent(event: MotionEvent): Boolean {

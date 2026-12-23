@@ -30,6 +30,7 @@ import com.majkeylab.seliadocs.data.SeliaDocsRepository
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -230,7 +231,9 @@ class PdfImportTest {
             val rejection = SecurityException("Binding denied")
             val context = object : ContextWrapper(application) {
                 override fun getApplicationContext(): Context = this
-                override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+                override fun bindIsolatedService(
+                    service: Intent, flags: Int, instanceName: String, executor: Executor, connection: ServiceConnection,
+                ): Boolean {
                     if (denied) throw rejection
                     return false
                 }
@@ -256,7 +259,9 @@ class PdfImportTest {
             object : ContextWrapper(application) {
                 override fun getApplicationContext(): Context = this
 
-                override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+                override fun bindIsolatedService(
+                    service: Intent, flags: Int, instanceName: String, executor: Executor, connection: ServiceConnection,
+                ): Boolean {
                     connection.onBindingDied(ComponentName(packageName, PdfRenderService::class.java.name))
                     return true
                 }

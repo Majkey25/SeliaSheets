@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +46,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -65,6 +64,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.motionEventSpy
@@ -85,6 +85,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -407,6 +408,7 @@ private fun Paper(
                 }
             }
         }
+        val dispatchedEvent = remember(page.id) { AtomicReference<MotionEvent>() }
         val eraserPointerId = remember(page.id) { AtomicInteger(-1) }
         val eraserEpoch = remember(page.id) { AtomicInteger() }
         val selectionBounds = remember(page.id) { AtomicReference<Rect?>(null) }
@@ -497,6 +499,8 @@ private fun Paper(
                                             pageHeight = paperHeightPx,
                                         )
                                     viewport.follow(updated)
+                                    // Input maps through the drawn page, so draw it here before the next event.
+                                    Snapshot.sendApplyNotifications()
                                     inkCanvas.get()?.setLiveViewport(viewport.liveZoomRatio, updated.panX, updated.panY)
                                     event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
                                 }
@@ -540,6 +544,7 @@ private fun Paper(
                     }
                 }
                 .motionEventSpy { event ->
+                    dispatchedEvent.set(event)
                     val pointerIndex = event.actionIndex
                     val eraserAction = isStylusEraser(event, pointerIndex)
                     if (event.actionMasked == MotionEvent.ACTION_DOWN && !eraserAction) {
@@ -594,8 +599,14 @@ private fun Paper(
                 modifier =
                     Modifier
                         .testTag("page-paper")
-                        .requiredWidth(paperWidth * viewport.settled.zoom)
-                        .requiredHeight(paperHeight * viewport.settled.zoom)
+                        // Reading the zoom while measuring lets Compose lay the page out before the next event.
+                        .layout { measurable, _ ->
+                            val zoom = viewport.settled.zoom
+                            val paper = measurable.measure(
+                                Constraints.fixed((paperWidth * zoom).roundToPx(), (paperHeight * zoom).roundToPx()),
+                            )
+                            layout(paper.width, paper.height) { paper.place(0, 0) }
+                        }
                         .offset {
                             IntOffset(viewport.settled.panX.roundToInt(), viewport.settled.panY.roundToInt())
                         }
@@ -716,7 +727,7 @@ private fun Paper(
                             }
                         if (contentReady) view.setStrokes(decodedStrokes, selected, contentRevision)
                     },
-                    modifier = Modifier.fillMaxSize().zIndex(2f),
+                    modifier = Modifier.fillMaxSize().zIndex(2f).inkPointerInput(inkCanvas, dispatchedEvent),
                 )
                 InlineTextPlacementLayer(
                     page = page,

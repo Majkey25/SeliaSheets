@@ -393,13 +393,14 @@ class BackupValidatorTest {
 
     @Test
     fun repeatedImageElementsChargeEveryPreviewAllocation() = runTest {
+        // Each preview keeps 64 x 64 x 4 bytes, so three fit into 48 KiB and the fourth does not.
         val images = List(4) { index -> BackupElement(
             "image-$index", "page", index, "IMAGE", 0f, 0f, 20f, 10f, 0f, null, "image.png", null, null, null,
         ) }
         val content = listOf(
             "manifest.json" to manifestBytes(1, 1, 1),
             "records.jsonl" to records(notebook(), page(), *images.toTypedArray()),
-            "assets/image.png" to testPng(0xFFFF0000.toInt()),
+            "assets/image.png" to testPng(0xFFFF0000.toInt(), size = 64),
         )
         assertFailure<BackupFailure.LimitExceeded>(
             archive(content + ("checksums.json" to checksumBytes(content.associate { it.first to sha256(it.second) }))),

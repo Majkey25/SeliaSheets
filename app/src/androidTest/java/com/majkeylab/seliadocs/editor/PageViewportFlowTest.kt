@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.swipe
 import androidx.test.platform.app.InstrumentationRegistry
 import com.majkeylab.seliadocs.data.ElementEntity
@@ -630,7 +631,13 @@ class PageViewportFlowTest {
     }
 
     @Test
-    fun penLandingDuringAPinchCommitsWhereItTouchesThePage() {
+    fun penLandingDuringAPinchCommitsWhereItTouchesThePage() = penAfterCanceledPinch(applyChanges = false)
+
+    @Test
+    fun penLandingBeforeTheZoomedPageIsLaidOutCommitsWhereItTouchesThePage() = penAfterCanceledPinch(applyChanges = true)
+
+    /** [applyChanges] tells Compose about the new zoom before the pen lands, but still leaves no frame for a layout. */
+    private fun penAfterCanceledPinch(applyChanges: Boolean) {
         val finished = AtomicReference<Stroke>()
         renderPage(EditorTool.PEN, onStrokeFinished = finished::set)
         val center = visiblePaperPoint(xFraction = 0.5f, yFraction = 0.5f)
@@ -658,8 +665,11 @@ class PageViewportFlowTest {
                 fingers(16, MotionEvent.ACTION_MOVE, 150f),
                 fingers(24, MotionEvent.ACTION_MOVE, 200f),
                 fingers(32, MotionEvent.ACTION_CANCEL, 200f),
-                stylusEvent(downTime + 40, downTime + 40, MotionEvent.ACTION_DOWN, pen.x, pen.y),
             ).forEach { event -> decor.dispatchTouchEvent(event); event.recycle() }
+            if (applyChanges) Snapshot.sendApplyNotifications()
+            val penDown = stylusEvent(downTime + 40, downTime + 40, MotionEvent.ACTION_DOWN, pen.x, pen.y)
+            decor.dispatchTouchEvent(penDown)
+            penDown.recycle()
         }
         compose.waitForIdle()
         val zoom = zoomDescription(compose.onNodeWithTag("page-viewport")).removePrefix("Zoom ").removeSuffix("%").toInt()
