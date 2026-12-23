@@ -30,6 +30,15 @@ class PdfExportImageSampleTest {
     }
 
     @Test
+    fun manyPhotosShareTheDocumentBudget() {
+        val few = imageSampleSize(4_032, 3_024, 892, 670, maxPixels = exportImagePixels(4, 446f, 335f))
+        val many = imageSampleSize(4_032, 3_024, 892, 670, maxPixels = exportImagePixels(300, 446f, 335f))
+        assertEquals("A few photos keep two pixels per point", 4, few)
+        assertEquals("Hundreds of photos keep at least one", 8, many)
+        assertTrue(300L * (4_032 / many) * (3_024 / many) <= 64L * 1_024 * 1_024)
+    }
+
+    @Test
     fun largeImageUsesPowerOfTwoSample() {
         assertEquals(8, imageSampleSize(8_192, 8_192, 1_024, 1_024))
     }

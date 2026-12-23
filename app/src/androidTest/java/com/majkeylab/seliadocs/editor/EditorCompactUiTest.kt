@@ -1043,8 +1043,6 @@ class EditorCompactUiTest {
         rule.waitUntil(5_000) {
             runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
         }
-
-        rule.onNodeWithTag("inline-text-editor").assertIsDisplayed()
     }
 
     @Test

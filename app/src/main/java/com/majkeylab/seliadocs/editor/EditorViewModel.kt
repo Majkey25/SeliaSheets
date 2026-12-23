@@ -74,6 +74,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal data class EditorUiState(
@@ -346,6 +348,8 @@ internal class EditorViewModel(
     private val assets = AssetStore(File(application.filesDir, "assets"))
     private val imageImporter = ImageImporter(application.contentResolver, assets)
     private val pdfSandbox = PdfSandboxClient(application)
+    // Every visible thumbnail loads at once. One at a time reuses the running sandbox instead of starting many.
+    private val thumbnailRender = Semaphore(1)
     private val pdfTextSelector = PdfTextSelector(application)
     private var pdfSelectionJob: Job? = null
     private var pdfSelectionEpoch = 0L
@@ -1634,7 +1638,9 @@ internal class EditorViewModel(
             page?.pdfSourceId?.let { sourceId ->
                 val source = repository.getPdfSource(sourceId)
                 val pageIndex = page.pdfPageIndex ?: return@let null
-                pdfSandbox.renderPage(assets.requireFile(source.assetId), pageIndex, 150, 200).asImageBitmap()
+                thumbnailRender.withPermit {
+                    pdfSandbox.renderPage(assets.requireFile(source.assetId), pageIndex, 150, 200).asImageBitmap()
+                }
             }
         val content = repository.getPageContent(pageId, retain = false)
         return PagePreviewData(
@@ -1689,7 +1695,9 @@ internal class EditorViewModel(
                     val end = paths.last().points.last()
                     val transform =
                         segmentShapeTransform(start, end)?.let {
-                            clampElementTransform(it, page.widthPoints.toFloat(), page.heightPoints.toFloat())
+                            clampElementTransform(
+                                it, page.widthPoints.toFloat(), page.heightPoints.toFloat(), MIN_LINE_LENGTH,
+                            )
                         } ?: return@mutate
                     ElementDraft(
                         kind = ElementKind.SHAPE,

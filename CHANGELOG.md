@@ -28,7 +28,7 @@ All notable changes to SeliaSheets are documented here.
 * Restore backups that contain a line or arrow next to a page edge, or page text that is longer in this device's font.
 * Shorten or export page text that no longer fits after moving to a device with another font.
 * Import Word files that have page numbers in the header or footer.
-* Export photos to PDF with at least twice the detail.
+* Export photos to PDF with twice the detail. Notebooks with hundreds of photos keep the previous detail to save memory.
 * Leave `E=` and `pi=` alone while you write a formula, use your own value for `e`, accept a decimal comma, and stop showing rounding noise such as 0.30000000000000004.
 * Show the current number of notebooks and pages on the Backup screen.
 * Keep a new notebook form or rename dialog open when the device rotates.

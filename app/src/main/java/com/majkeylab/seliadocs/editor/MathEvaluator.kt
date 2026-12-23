@@ -2,6 +2,7 @@ package com.majkeylab.seliadocs.editor
 
 import java.math.BigDecimal
 import java.math.MathContext
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -11,6 +12,9 @@ private const val MAX_EXPRESSION_LENGTH = 256
 private const val MAX_PARSE_DEPTH = 64
 // Binary fractions are exact to 15 decimal digits, so 0.1 + 0.2 shows 0.3 and long whole numbers stay intact.
 private val RESULT_PRECISION = MathContext(15)
+private const val MAX_EXACT_WHOLE_NUMBER = 9_007_199_254_740_992.0
+// "1,000" is a thousand in one country and one in another, so it gets no answer. "0,125" has one meaning.
+private val AMBIGUOUS_COMMA = Regex("[1-9]\\d{0,2},\\d{3}")
 
 internal fun evaluateExpression(
     source: String,
@@ -26,7 +30,9 @@ internal fun evaluateExpression(
 internal fun formatMathResult(value: Double, source: String = ""): String {
     require(value.isFinite())
     if (value == 0.0) return "0"
-    val result = BigDecimal.valueOf(value).round(RESULT_PRECISION).stripTrailingZeros().toPlainString()
+    val exact = BigDecimal.valueOf(value)
+    val isExactWhole = value % 1.0 == 0.0 && abs(value) <= MAX_EXACT_WHOLE_NUMBER
+    val result = (if (isExactWhole) exact else exact.round(RESULT_PRECISION)).stripTrailingZeros().toPlainString()
     return if (',' in source) result.replace('.', ',') else result
 }
 
@@ -182,7 +188,9 @@ private class Parser(
             }
         }
         require(digitSeen)
-        return source.substring(start, index).replace(',', '.').toDouble()
+        val number = source.substring(start, index)
+        require(!AMBIGUOUS_COMMA.matches(number))
+        return number.replace(',', '.').toDouble()
     }
 
     private fun match(expected: Char): Boolean {

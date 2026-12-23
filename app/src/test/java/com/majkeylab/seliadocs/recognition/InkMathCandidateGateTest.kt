@@ -27,6 +27,14 @@ class InkMathCandidateGateTest {
     }
 
     @Test
+    fun commaAndDotReadingsOfOneExpressionNeedNoChoice() {
+        assertEquals(
+            InkMathDecision.Unique(InkMathCandidate("1,5+2=", "3,5")),
+            decideInkMath(listOf(RecognitionCandidate("1,5 + 2 ="), RecognitionCandidate("1.5 + 2 ="))),
+        )
+    }
+
+    @Test
     fun distinctValidCandidatesAreAmbiguous() {
         assertEquals(
             InkMathDecision.Ambiguous(

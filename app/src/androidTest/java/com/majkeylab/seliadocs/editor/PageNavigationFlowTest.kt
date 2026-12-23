@@ -587,7 +587,8 @@ class PageNavigationFlowTest {
         rule.waitUntil(5_000) { rule.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
         closeSoftKeyboard()
         rule.onNodeWithContentDescription("Open $title").performClick()
-        rule.onNodeWithTag("editor-top-bar").assertIsDisplayed()
+        // The window may still be growing back after the keyboard closed.
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("editor-top-bar").assertIsDisplayed() }.isSuccess }
         return title
     }
 

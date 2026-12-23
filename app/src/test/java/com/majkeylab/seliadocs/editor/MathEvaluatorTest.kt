@@ -78,6 +78,10 @@ class MathEvaluatorTest {
         assertEquals("e=1.6\ne=1.6", completeTrailingMath("e=1.6\ne="))
         assertEquals("1,5+2=3,5", completeTrailingMath("1,5+2="))
         assertEquals("1,5,2=", completeTrailingMath("1,5,2="))
+        assertEquals("A thousands separator must not read as a decimal", "1,000*2=", completeTrailingMath("1,000*2="))
+        assertEquals("0,125*2=0,25", completeTrailingMath("0,125*2="))
+        assertEquals("12,3456+1=13,3456", completeTrailingMath("12,3456+1="))
+        assertEquals("2^53=9007199254740992", completeTrailingMath("2^53="))
         assertEquals("2+=", completeTrailingMath("2+="))
         assertEquals("2+2=4", completeTrailingMath("2+2=4"))
     }

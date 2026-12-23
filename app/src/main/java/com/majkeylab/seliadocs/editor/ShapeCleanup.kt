@@ -44,13 +44,15 @@ internal fun shapeBox(paths: List<StrokePath>): ShapeBox? {
     )
 }
 
+internal const val MIN_LINE_LENGTH = 4f
+
 internal fun segmentShapeTransform(
     start: CanvasPoint,
     end: CanvasPoint,
     thickness: Float = 24f,
 ): ElementTransform? {
     val length = hypot(end.x - start.x, end.y - start.y)
-    if (length < 4f || thickness <= 0f) return null
+    if (length < MIN_LINE_LENGTH || thickness <= 0f) return null
     val centerX = (start.x + end.x) / 2f
     val centerY = (start.y + end.y) / 2f
     return ElementTransform(
