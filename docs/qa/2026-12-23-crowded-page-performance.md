@@ -8,18 +8,18 @@ Device: Huawei YAL-L21, Android 10, 1080 × 2340 at 60 Hz. The notebook held six
 
 | Measurement | 0.10.5 | 0.11.0 |
 | --- | ---: | ---: |
-| Turn to the next page, median | 636 ms | 166 ms |
-| Turn to the previous page, median | 691 ms | 188 ms |
-| Longest main-thread stall during page turns | 518 ms | 96 ms |
-| Pinch to zoom in, median frame | 55.6 ms | 6.1 ms |
-| Pinch to zoom out, median frame | 68.2 ms | 11.8 ms |
-| Pan a zoomed page, median frame | 16.2 ms | 6.9 ms |
-| Write 20 strokes, median frame | 38.6 ms | 8.9 ms |
-| Save a finished stroke, median | 57 ms | 29 ms |
-| Memory allocated while writing 20 strokes | 63.3 MB | 27.1 MB |
-| Render one PDF page at screen size, median | 451 ms | 201 ms |
+| Turn to the next page, median | 690 ms | 192 ms |
+| Turn to the previous page, median | 720 ms | 194 ms |
+| Longest main-thread stall during page turns | 519 ms | 165 ms |
+| Pinch to zoom in, median frame | 62 ms | 21 ms |
+| Pinch to zoom out, median frame | 81 ms | 13 ms |
+| Pan a zoomed page, median frame | 14.5 ms | 13.2 ms |
+| Write 20 strokes, median frame | 42 ms | 15 ms |
+| Save a finished stroke, median | 62 ms | 39 ms |
+| Memory allocated while writing 20 strokes | 63 MB | 31 MB |
+| Render one PDF page at screen size, median | 417 ms | 195 ms |
 
-These are single runs on one phone. They show the size of the change, not a guarantee for other devices. Zooming out still has one longer frame, up to 162 ms, while the whole page is drawn again.
+Version 0.10.5 ran twice and the table shows the mean. Version 0.11.0 ran three times at commit 6ebadb8 and the table shows the median, except for the PDF row, which has one run. Single runs of 0.11.0 varied from 176 to 237 ms for the next page and from 8 to 21 ms for the zoom-in frame. These results come from one phone. They show the size of the change, not a guarantee for other devices. Zooming out still has one longer frame, up to 265 ms, while the whole page is drawn again.
 
 ## What changed
 
