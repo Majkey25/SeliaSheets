@@ -1,5 +1,5 @@
 export const PAGE_WIDTH = 1000, PAGE_HEIGHT = 1414;
-export const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
+export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
 export const patterns = new Set(["ruled","plain","grid","dot"]);
 const uid = () => globalThis.crypto.randomUUID();
 export const createPage = (title = "") => ({id:uid(),title,text:"",pattern:"ruled",strokes:[]});
@@ -8,6 +8,10 @@ export const createLibrary = () => ({format:"seliasheets-web", version:1,books:[
 const fail = () => { throw new Error("Unsupported or damaged SeliaSheets Web backup."); };
 const boundedString = (v, max) => typeof v === "string" && v.length <= max;
 const real = (v,min,max) => Number.isFinite(v) && v >= min && v <= max;
+function validPdfImage(v) {
+  if (!boundedString(v,700000) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v)) fail();
+  return v;
+}
 export function validate(data) {
   if (!data || data.format !== "seliasheets-web" || data.version !== 1 || !Array.isArray(data.books) || !data.books.length || data.books.length > 200) fail();
   let total = 0;
@@ -17,7 +21,7 @@ export function validate(data) {
     if (!b || !boundedString(b.title,100) || !Array.isArray(b.pages) || !b.pages.length || b.pages.length > 300) fail();
     return {id:id(b.id),title:b.title,pages:b.pages.map(p => {
       if (!p || !boundedString(p.title,100) || !boundedString(p.text,150000) || !patterns.has(p.pattern) || !Array.isArray(p.strokes) || p.strokes.length > 10000) fail();
-      return {id:id(p.id), title:p.title, text:p.text, pattern:p.pattern, strokes:p.strokes.map(s => {
+      return {id:id(p.id), title:p.title, text:p.text, pattern:p.pattern, ...(p.pdfImage === undefined ? {} : {pdfImage:validPdfImage(p.pdfImage)}), strokes:p.strokes.map(s => {
         if (!s || typeof s.color !== "string" || !/^#[\da-f]{6}$/i.test(s.color) || !Array.isArray(s.points) || !s.points.length || s.points.length > 6000) fail();
         total += s.points.length;if(total > 450000) fail();
         return {color:s.color,points:s.points.map(q => {
@@ -35,7 +39,7 @@ export function makeBackup(data) {
   return blob;
 }
 export async function readBackup(file) {
-  if (!file || file.size > MAX_BACKUP_BYTES) throw new Error("Backup exceeds the 16 MB limit.");
+  if (!file || file.size > MAX_BACKUP_BYTES) throw new Error("Backup exceeds the 32 MB limit.");
   return validate(JSON.parse(await file.text()));
 }
 export function appendBackup(local, imported) {
