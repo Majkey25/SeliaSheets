@@ -21,3 +21,12 @@ test("merge copies notebook and page IDs without mutating either input",()=>{
   assert.deepEqual(base,copy);assert.equal(a.books.length,2);
   assert.notEqual(a.books[0].id,a.books[1].id);assert.notEqual(a.books[0].pages[0].id,a.books[1].pages[0].id);
 });
+
+test("existing backups and raster PDF pages remain editable across restore", async()=>{
+  const before=createLibrary(),p=before.books[0].pages[0];
+  const old=await readBackup(makeBackup(before));assert.equal(old.books[0].pages[0].pdfImage,undefined);
+  p.pdfImage="data:image/jpeg;base64,/9j/AA==";p.text="Annotation";
+  assert.deepEqual(await readBackup(makeBackup(before)),before);
+  p.pdfImage="data:image/svg+xml;base64,AAAA";
+  assert.throws(()=>makeBackup(before));
+});

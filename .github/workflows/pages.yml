@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check policy pages
         run: python3 .github/scripts/test_site.py
+      - name: Install pinned browser PDF renderer
+        run: npm ci --prefix web --ignore-scripts --omit=optional --no-audit
       - name: Test SeliaSheets Web
         run: node --test web/*.test.mjs
       - name: Prepare policy pages and application artifact
@@ -39,9 +41,12 @@ jobs:
           cp -a site/. "$artifact/"
           # Do not silently overwrite a site path if app/ becomes occupied.
           mkdir "$artifact/app"
-          for file in index.html style.css app.mjs model.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
+          for file in index.html style.css app.mjs model.mjs pdf-import.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
             cp "web/$file" "$artifact/app/$file"
           done
+          mkdir "$artifact/app/vendor"
+          cp web/node_modules/pdfjs-dist/legacy/build/pdf.mjs web/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs "$artifact/app/vendor/"
+          cp web/node_modules/pdfjs-dist/LICENSE "$artifact/app/vendor/LICENSE"
           # Before upload, every legacy file must still match its source.
           diff -r -x app site "$artifact"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
