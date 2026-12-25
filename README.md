@@ -11,9 +11,11 @@
 
 SeliaSheets is a private, offline-first Android notebook for students. It combines ordered paper pages, AndroidX Ink, full-page typing, chapters, imported PDFs, images, smart shapes, local arithmetic, and editable backups.
 
-Download `0.11.0` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.11.0/SeliaSheets-0.11.0.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.11.0/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.11.0).
+Download `0.12.0` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.12.0/SeliaSheets-0.12.0.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.12.0/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.12.0).
 
-Crowded pages now turn, zoom, and save without redrawing or rereading every stroke. Zoomed PDF pages stay sharp, and full pages keep up to 100 Undo steps. See [supported import formats and limits](docs/IMPORT_FORMATS.md).
+New installations start with **Pen + finger**. Draw with one finger and use two to pan a zoomed page, turn pages at normal zoom or pinch to zoom. Tap **Pen + finger** to switch to **Pen only** and navigate with one finger. Your pen works in both modes. Existing notebooks and saved defaults keep their previous setting.
+
+Use the quick controls for ink colors and widths. Tap the active tool again for more options. Under **Settings → Workspace**, move the tools, hide the shortcuts, adjust the paper display or disable swipe navigation. Use **More → Hide tools** for more room to write. See [supported import formats and limits](docs/IMPORT_FORMATS.md).
 
 Google Play distribution depends on its review and testing track. The GitHub APK and Google Play app use different signing keys. Keep the same distribution channel when updating to preserve your installation and data.
 
@@ -23,7 +25,7 @@ Google Play distribution depends on its review and testing track. The GitHub APK
 - AndroidX Ink with pressure, stylus eraser, palm cancellation, and motion prediction.
 - Pen, pencil, highlighter, segment and whole-stroke erasers, polygon lasso selection, and up to 100-step undo/redo.
 - Custom RGB/hex brush colors, continuous width controls, and pen/pencil/highlighter opacity with live previews.
-- Multiple notebooks with covers, chapters, page titles, bookmarks, search across stored titles, text, and math, favorites, and trash.
+- A library with covers or compact rows, a favorites filter, sorting by title or recent edits, chapters, page titles, bookmarks, search across stored titles, text, and math, and trash.
 - Second-notebook workspace with a resizable tablet split or a keyboard-aware phone dialog. Each pane keeps its own page, draft, and zoom; a shared page has one writable pane.
 - Add a note page or PDF slides after the current page, or move a page earlier/later from Contents. Inserted notes preserve the current page dimensions and chapter.
 - Import `.docx` body text as editable notebook pages and export typed text to a new Word file. Conversion excludes source formatting, images, headers, and notes; keep the original separately.

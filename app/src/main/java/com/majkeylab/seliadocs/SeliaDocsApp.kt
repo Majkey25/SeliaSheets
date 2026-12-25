@@ -190,6 +190,7 @@ internal fun SeliaDocsApp(
                 LibraryScreen(
                     viewModel = libraryViewModel,
                     settings = settings,
+                    onUpdateSettings = updateSettings,
                     onOpenNotebook = { id ->
                         openingNotebook = if (settings.pageTransition) libraryViewModel.state.value.notebooks.firstOrNull { it.id == id } else null
                         requestedPageId = null

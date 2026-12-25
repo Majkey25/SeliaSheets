@@ -1,9 +1,17 @@
 package com.majkeylab.seliadocs.settings
 
+import com.majkeylab.seliadocs.editor.withBrushRgb
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AppSettingsTest {
+    @Test
+    fun quickColorsKeepOpacityAndLeaveTheOtherToolAlone() {
+        val original = AppSettings(penColorArgb = 0x40112233, highlighterColorArgb = 0x30445566)
+        assertEquals(original.copy(penColorArgb = 0x40123456), original.withBrushRgb(false, 0xFF123456.toInt()))
+        assertEquals(original.copy(highlighterColorArgb = 0x30123456), original.withBrushRgb(true, 0x66123456))
+    }
+
     @Test
     fun notebookMotionStartsDisabled() {
         assertEquals(false, AppSettings().pageTransition)

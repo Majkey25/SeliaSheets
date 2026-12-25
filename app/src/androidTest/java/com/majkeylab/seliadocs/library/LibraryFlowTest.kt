@@ -52,6 +52,20 @@ class LibraryFlowTest {
     @get:Rule val appReady = com.majkeylab.seliadocs.readyAppRule(rule)
 
     @Test
+    fun favoritesFilterAndListViewOpenTheSameNotebook() {
+        val title = "Botany ${System.nanoTime()}"
+        createNotebook(title)
+        openActions(title, "Favorite")
+        rule.onNodeWithText("Favorite").performClick()
+        rule.onNodeWithTag("favorites-filter").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("library-layout").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Cover view")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Open $title").performClick()
+        rule.onNodeWithTag("page-paper").assertIsDisplayed()
+    }
+
+    @Test
     fun createAndTrashNotebook() {
         val title = "Physics ${System.nanoTime()}"
         createNotebook(title)

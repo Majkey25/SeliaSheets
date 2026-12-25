@@ -1416,6 +1416,28 @@ class EditorCompactUiTest {
     }
 
     @Test
+    fun quickControlsAndFocusKeepTheSelectedBrush() {
+        openCompactEditor()
+        rule.onNodeWithTag("quick-color-blue").performClick()
+        rule.waitUntil(5_000) {
+            runCatching { rule.onNodeWithTag("quick-color-blue").assertIsSelected() }.isSuccess
+        }
+        rule.onNodeWithTag("quick-width").performClick()
+        rule.onNodeWithTag("quick-width-8").performClick()
+        rule.onNodeWithTag("compact-more").performClick()
+        rule.onNodeWithTag("hide-tools").performClick()
+        rule.onNodeWithTag("compact-palette").assertDoesNotExist()
+        rule.onNodeWithTag("page-paper").assertIsDisplayed()
+        rule.onNodeWithTag("show-tools").performClick()
+        rule.onNodeWithTag("quick-color-blue").assertIsSelected()
+        rule.onNodeWithTag("compact-tool-pen").performClick()
+        rule.onNodeWithTag("writing-shortcuts").assertDoesNotExist()
+        assertEquals(8f, rule.onNodeWithTag("brush-width-slider").fetchSemanticsNode()
+            .config[SemanticsProperties.ProgressBarRangeInfo].current)
+        rule.onNodeWithTag("brush-color-blue").assertIsSelected()
+    }
+
+    @Test
     fun compactPenExposesWidthsAndColorsWithoutLeavingEditor() {
         openCompactEditor()
 
@@ -1482,6 +1504,9 @@ class EditorCompactUiTest {
     fun compactEraserMenuSelectsBothModesAndDismisses() {
         openCompactEditor()
 
+        rule.onNodeWithTag("compact-tool-eraser").performClick()
+        rule.onNodeWithTag("compact-tool-eraser").assertIsSelected()
+        rule.onNodeWithTag("compact-eraser-segment").assertDoesNotExist()
         rule.onNodeWithTag("compact-tool-eraser").performClick()
         rule.onNodeWithTag("compact-eraser-segment")
             .assertIsSelected()

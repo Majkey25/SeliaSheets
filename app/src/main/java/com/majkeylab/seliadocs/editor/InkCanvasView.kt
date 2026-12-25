@@ -388,6 +388,14 @@ internal class InkCanvasView @JvmOverloads constructor(
     }
 
     private fun updateBarrelTool(event: MotionEvent): Set<Int> {
+        // Most moves are single-pointer and do not change tools. Avoid allocating on this path.
+        if (event.pointerCount == 1) {
+            if (event.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return emptySet()
+            val id = event.getPointerId(0)
+            if (id !in activeStrokes && id != gesturePointerId) return emptySet()
+            val erase = isStylusEraser(event, 0) || tool == EditorTool.ERASER
+            if (erase == (id == gesturePointerId && gestureKind == GestureKind.ERASE)) return emptySet()
+        }
         val pointerIds = activeStrokes.keys.toList() + listOfNotNull(gesturePointerId)
         val changed = mutableSetOf<Int>()
         pointerIds.forEach { pointerId ->
@@ -702,6 +710,7 @@ private class GestureOverlayView(context: Context) : View(context) {
             strokeWidth = 1.5f * resources.displayMetrics.density
         }
     private var points: List<CanvasPoint> = emptyList()
+    private var drawnPoints = 0
     private var hoverPoint: CanvasPoint? = null
     private var hoverRadius = 0f
     private var pageWidth = 595f
@@ -710,16 +719,24 @@ private class GestureOverlayView(context: Context) : View(context) {
         get() = hoverPoint != null
 
     fun setPageSize(width: Float, height: Float) {
+        if (width != pageWidth || height != pageHeight) drawnPoints = 0
         pageWidth = width
         pageHeight = height
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        drawnPoints = 0
+    }
+
     fun setPoints(values: List<CanvasPoint>) {
+        // A lasso appends to one list until clearGesture switches to the empty list.
+        if (values !== points || values.size < drawnPoints) drawnPoints = 0
         points = values
         invalidate()
     }
 
     fun setHover(point: CanvasPoint?, radius: Float) {
+        if (point == null && hoverPoint == null) return
         hoverPoint = point
         hoverRadius = radius.coerceAtLeast(0f)
         invalidate()
@@ -727,10 +744,13 @@ private class GestureOverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (points.size >= 2) {
-            path.rewind()
-            path.moveTo(points.first().x * width / pageWidth, points.first().y * height / pageHeight)
-            for (index in 1 until points.size) {
-                val point = points[index]
+            if (drawnPoints == 0) {
+                path.rewind()
+                path.moveTo(points.first().x * width / pageWidth, points.first().y * height / pageHeight)
+                drawnPoints = 1
+            }
+            while (drawnPoints < points.size) {
+                val point = points[drawnPoints++]
                 path.lineTo(point.x * width / pageWidth, point.y * height / pageHeight)
             }
             canvas.drawPath(path, paint)

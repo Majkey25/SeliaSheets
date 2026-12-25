@@ -66,6 +66,33 @@ class PageNavigationFlowTest {
     }
 
     @Test
+    fun hiddenGuidesAndDisabledPageTurnsKeepInkAndTheCurrentPage() {
+        val next = AtomicInteger()
+        val committed = AtomicInteger()
+        renderPage(
+            AtomicInteger(), next, fingerDrawing = true, committed = committed,
+            display = PaperDisplay(effects = false, guides = false, numbers = false, swipePages = false),
+        )
+        rule.onNodeWithTag("paper-page-number").assertDoesNotExist()
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            swipe(Offset(width * 0.8f, centerY), Offset(width * 0.2f, centerY), 250)
+        }
+        rule.waitUntil(5_000) { committed.get() == 1 }
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            down(0, Offset(width * 0.8f, centerY))
+            down(1, Offset(width * 0.8f, centerY + 50f))
+            updatePointerTo(0, Offset(width * 0.2f, centerY))
+            updatePointerTo(1, Offset(width * 0.2f, centerY + 50f))
+            move()
+            up(1)
+            up(0)
+        }
+        rule.waitForIdle()
+        assertEquals(1, committed.get())
+        assertEquals(0, next.get())
+    }
+
+    @Test
     fun twoFingerSwipeCancelsFingerInkThenTurnsOnePage() {
         val next = AtomicInteger()
         val committed = AtomicInteger()
@@ -407,6 +434,10 @@ class PageNavigationFlowTest {
         val notebook = runBlocking { repository.getAllNotebooks().single { it.title == title } }
         val page = runBlocking { repository.getPages(notebook.id).single() }
 
+        rule.onNodeWithTag("finger-mode").assertIsOn().performClick()
+        rule.waitUntil(5_000) {
+            rule.runOnIdle { rule.activity.window.decorView.findInkCanvas()?.fingerDrawing == false }
+        }
         rule.onNodeWithContentDescription("More options").performClick()
         rule.onNodeWithText("Draw with finger").assertIsOff().performClick()
         rule.onNodeWithText("Draw with finger").assertDoesNotExist()
@@ -459,6 +490,7 @@ class PageNavigationFlowTest {
         eraseFinished: AtomicInteger = AtomicInteger(),
         lassoFinished: AtomicInteger = AtomicInteger(),
         pageTransitionEnabled: Boolean = false,
+        display: PaperDisplay = PaperDisplay(),
         pageProvider: () -> PageEntity = {
             PageEntity("page", "notebook", pageNumber - 1, PaperTemplate.RULED.name, 595, 842)
         },
@@ -469,6 +501,7 @@ class PageNavigationFlowTest {
                 val selectedTool = toolProvider()
                 PageCanvas(
                     page = page,
+                    display = display,
                     pageNumber = page.pageIndex + 1,
                     pageCount = pageCount,
                     strokes = emptyList(),

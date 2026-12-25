@@ -38,7 +38,14 @@ class SettingsRepositoryTest {
         val file = File(context.cacheDir, "custom-appearance-${System.nanoTime()}.preferences_pb")
         val firstJob = SupervisorJob()
         val first = SettingsRepository(PreferenceDataStoreFactory.create(scope = CoroutineScope(firstJob + Dispatchers.IO)) { file })
-        first.update { it.copy(themePalette = ThemePalette.FOREST) }
+        assertEquals(true, first.settings.first().fingerDrawing)
+        first.update {
+            it.copy(
+                themePalette = ThemePalette.FOREST, fingerDrawing = false, toolDock = ToolDock.BOTTOM,
+                paperEffects = false, paperNumbers = false, paperGuides = false, swipePages = false,
+                quickTools = false, libraryList = true,
+            )
+        }
         assertEquals(null, first.settings.first().darkThemePalette)
         val expected = first.settings.first().copy(
             themePalette = ThemePalette.CUSTOM, darkThemePalette = ThemePalette.MIDNIGHT,

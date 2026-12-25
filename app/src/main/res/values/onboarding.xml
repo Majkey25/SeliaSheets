@@ -3,7 +3,7 @@
     <string name="intro_subjects_title">One notebook per subject</string>
     <string name="intro_subjects_body">Keep lecture notes and PDF slides together. Add chapters as your course grows.</string>
     <string name="intro_input_title">Pen, fingers, keyboard</string>
-    <string name="intro_input_body">Write with your pen. Use fingers to navigate and pinch to zoom. Choose Type for full-page text.</string>
+    <string name="intro_input_body">Write with a pen or finger. Use two fingers to turn pages or zoom. Tap Pen + finger to leave drawing to the pen. Choose Type for full-page text.</string>
     <string name="intro_backup_title">Your work stays with you</string>
     <string name="intro_backup_body">Notes are stored on this device. Export a backup to keep a second copy or move to another device.</string>
     <string name="intro_preview_subject">Biology</string>

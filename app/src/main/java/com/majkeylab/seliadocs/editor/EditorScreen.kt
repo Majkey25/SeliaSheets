@@ -125,6 +125,7 @@ import com.majkeylab.seliadocs.recognition.InkTextRecognizer
 import com.majkeylab.seliadocs.recognition.RecognitionLanguage
 import com.majkeylab.seliadocs.recognition.RecognitionModelManager
 import com.majkeylab.seliadocs.settings.AppSettings
+import com.majkeylab.seliadocs.settings.ToolDock
 import com.majkeylab.seliadocs.settings.DefaultTool
 import com.majkeylab.seliadocs.settings.HIGHLIGHTER_WIDTH_RANGE
 import com.majkeylab.seliadocs.settings.PEN_WIDTH_RANGE
@@ -328,7 +329,7 @@ internal class EditorSessionHolder(savedStateHandle: SavedStateHandle = SavedSta
         if (mutableCloseState.value.closing || mutableActionState.value.busy || !draft.isValid()) return false
         val previous = mutableInlineTextDraft.value
         inlineInsertionId = if (draft.elementId == null) {
-            inlineInsertionId.takeIf { previous?.pageId == draft.pageId && previous?.elementId == null }
+            inlineInsertionId.takeIf { previous?.pageId == draft.pageId && previous.elementId == null }
                 ?: UUID.randomUUID().toString()
         } else null
         mutableInlineTextDraft.value = draft
@@ -1005,9 +1006,70 @@ private fun EditorScreen(
         val title = state.notebook?.title.orEmpty().ifBlank { "SeliaSheets notebook" }
         pdfExporter.launch("${safeFileName(title)}.pdf")
     }
+    var focused by rememberSaveable { mutableStateOf(false) }
+    var fitRequest by remember { mutableStateOf(0) }
+    BackHandler(enabled = focused && editable && !contentsOpen && !searchOpen && inlineTextDraft == null && state.tool != EditorTool.TYPE) {
+        focused = false
+    }
+    val display = PaperDisplay(settings.paperEffects, settings.paperGuides, settings.paperNumbers, settings.swipePages)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val windowClass = seliaWindowClass(maxWidth.value.toInt())
         val compact = windowClass == SeliaWindowClass.COMPACT
+        val bottomDock = when (settings.toolDock) {
+            ToolDock.AUTO -> compact
+            ToolDock.TOP -> false
+            ToolDock.BOTTOM -> true
+        }
+        val showShortcuts = settings.quickTools && maxHeight >= 460.dp
+        val shortcuts: @Composable () -> Unit = {
+            if (showShortcuts && state.notebook != null) {
+                WritingShortcuts(
+                    toolbarState, settings, inputEnabled, viewModel::setFingerDrawing,
+                    onUpdateSettings, { fitRequest++ }, { focused = true }, selectPreviousPage, selectNextPage,
+                )
+            }
+        }
+        val tools: @Composable () -> Unit = {
+            if (compact) {
+                CompactEditorPalette(
+                    contentInsets = WindowInsets(0, 0, 0, 0),
+                    shortcuts = shortcuts,
+                    bottomDock = bottomDock,
+                    enabled = !workspaceBusy,
+                    state = state,
+                    onSelectTool = selectTool,
+                    onEraserMode = viewModel::setEraserMode,
+                    onAddText = beginTextPlacement,
+                    onAddImage = onAddImage,
+                    onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    onCleanShape = { shapeDialogOpen = true },
+                    onConvertHandwriting = {
+                        viewModel.recognizeSelectedHandwriting(settings.recognitionLanguage)
+                    },
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                )
+            } else {
+                EditorToolBar(
+                    enabled = !workspaceBusy,
+                    state = toolbarState,
+                    onSelectTool = selectTool,
+                    onEraserMode = viewModel::setEraserMode,
+                    onUndo = { sessionHolder.requestAction(EditorAction.Undo) },
+                    onRedo = { sessionHolder.requestAction(EditorAction.Redo) },
+                    onSearch = requestSearch,
+                    onAddText = beginTextPlacement,
+                    onAddImage = onAddImage,
+                    onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    onCleanShape = { shapeDialogOpen = true },
+                    onConvertHandwriting = {
+                        viewModel.recognizeSelectedHandwriting(settings.recognitionLanguage)
+                    },
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                )
+            }
+        }
         Scaffold(
             modifier =
                 Modifier.fillMaxSize().onPreviewKeyEvent { event ->
@@ -1054,6 +1116,26 @@ private fun EditorScreen(
                                 Text(stringResource(R.string.next_page))
                             }
                         }
+                    } else if (focused) {
+                        Row(
+                            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = { focused = false }, modifier = Modifier.testTag("show-tools")) {
+                                Icon(painterResource(R.drawable.ic_workspace), null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.focus_off))
+                            }
+                            Spacer(Modifier.weight(1f))
+                            ToolbarIconAction(R.drawable.ic_fit, R.string.fit_sheet, "focus-fit", inputEnabled) { fitRequest++ }
+                            ToolbarIconAction(R.drawable.ic_undo, R.string.undo, "focus-undo", toolbarState.canUndo) {
+                                sessionHolder.requestAction(EditorAction.Undo)
+                            }
+                            ToolbarIconAction(R.drawable.ic_redo, R.string.redo, "focus-redo", toolbarState.canRedo) {
+                                sessionHolder.requestAction(EditorAction.Redo)
+                            }
+                        }
+                        if (state.failed) Text(stringResource(R.string.editor_error), color = MaterialTheme.colorScheme.error)
                     } else if (compact) {
                         CompactEditorTopBar(
                             controlsEnabled = !workspaceBusy,
@@ -1066,6 +1148,8 @@ private fun EditorScreen(
                             onAddPage = addPage,
                             onSearch = requestSearch,
                             onFingerDrawing = viewModel::setFingerDrawing,
+                            onFocus = { focused = true },
+                            onFit = { fitRequest++ },
                             onExport = onExport,
                             onExportWord = { if (inputEnabled) exportWordOpen = true },
                             onSettings = { requestClose(EditorCloseIntent.SETTINGS) },
@@ -1077,6 +1161,8 @@ private fun EditorScreen(
                             title = state.notebook?.title.orEmpty(),
                             fingerDrawing = state.notebook?.fingerDrawing == true,
                             onFingerDrawing = viewModel::setFingerDrawing,
+                            onFocus = { focused = true },
+                            onFit = { fitRequest++ },
                             failed = state.failed,
                             onBack = { requestClose(EditorCloseIntent.BACK) },
                             onAddPage = addPage,
@@ -1085,25 +1171,12 @@ private fun EditorScreen(
                             onExportWord = { if (inputEnabled) exportWordOpen = true },
                             onOpenBeside = onOpenBeside,
                         )
-                        HorizontalDivider()
-                        EditorToolBar(
-                            enabled = !workspaceBusy,
-                            state = toolbarState,
-                            onSelectTool = selectTool,
-                            onEraserMode = viewModel::setEraserMode,
-                            onUndo = { sessionHolder.requestAction(EditorAction.Undo) },
-                            onRedo = { sessionHolder.requestAction(EditorAction.Redo) },
-                            onSearch = requestSearch,
-                            onAddText = beginTextPlacement,
-                            onAddImage = onAddImage,
-                            onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
-                            onCleanShape = { shapeDialogOpen = true },
-                            onConvertHandwriting = {
-                                viewModel.recognizeSelectedHandwriting(settings.recognitionLanguage)
-                            },
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings,
-                        )
+                    }
+                    if (editable && !focused && !bottomDock) {
+                        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                            tools()
+                            if (!compact) shortcuts()
+                        }
                     }
                     if (contextActionsEnabled && (state.pdfSelecting || state.pdfSelection != null || state.pdfSelectionMessage != null)) {
                         HorizontalDivider()
@@ -1186,22 +1259,11 @@ private fun EditorScreen(
                 }
             },
             bottomBar = {
-                if (compact && editable) {
-                    CompactEditorPalette(
-                        enabled = !workspaceBusy,
-                        state = state,
-                        onSelectTool = selectTool,
-                        onEraserMode = viewModel::setEraserMode,
-                        onAddText = beginTextPlacement,
-                        onAddImage = onAddImage,
-                        onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
-                        onCleanShape = { shapeDialogOpen = true },
-                        onConvertHandwriting = {
-                            viewModel.recognizeSelectedHandwriting(settings.recognitionLanguage)
-                        },
-                        settings = settings,
-                        onUpdateSettings = onUpdateSettings,
-                    )
+                if (editable && !focused && bottomDock) {
+                    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
+                        if (!compact) shortcuts()
+                        tools()
+                    }
                 }
             },
         ) { padding ->
@@ -1216,7 +1278,7 @@ private fun EditorScreen(
                 }
                 windowClass == SeliaWindowClass.EXPANDED && editable -> {
                     Row(Modifier.fillMaxSize().padding(padding)) {
-                        ContentsPanel(
+                        if (!focused) ContentsPanel(
                             enabled = inputEnabled,
                             state = state,
                             onSelectPage = selectPage,
@@ -1231,8 +1293,10 @@ private fun EditorScreen(
                             loadPagePreview = viewModel::loadPagePreview,
                             modifier = Modifier.width(320.dp).fillMaxHeight(),
                         )
-                        VerticalDivider()
+                        if (!focused) VerticalDivider()
                         PageCanvas(
+                            display = display,
+                            fitRequest = fitRequest,
                             inkCanvases = inkCanvases,
                             inkCache = viewModel.inkCache,
                             page = state.selectedPage,
@@ -1298,7 +1362,7 @@ private fun EditorScreen(
                 }
                 else -> {
                     Column(Modifier.fillMaxSize().padding(padding)) {
-                        if (windowClass == SeliaWindowClass.MEDIUM && editable) {
+                        if (windowClass == SeliaWindowClass.MEDIUM && editable && !focused) {
                             PageLocationBar(
                                 enabled = inputEnabled,
                                 state = state,
@@ -1309,6 +1373,8 @@ private fun EditorScreen(
                             HorizontalDivider()
                         }
                         PageCanvas(
+                            display = display,
+                            fitRequest = fitRequest,
                             inkCanvases = inkCanvases,
                             inkCache = viewModel.inkCache,
                             page = state.selectedPage,
@@ -1389,6 +1455,8 @@ private fun CompactEditorTopBar(
     onAddPage: () -> Unit,
     onSearch: () -> Unit,
     onFingerDrawing: (Boolean) -> Unit,
+    onFocus: () -> Unit,
+    onFit: () -> Unit,
     onExport: () -> Unit,
     onExportWord: () -> Unit,
     onSettings: () -> Unit,
@@ -1486,7 +1554,7 @@ private fun CompactEditorTopBar(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         if (largeFont) {
                             CompactMenuItem(
-                                stringResource(R.string.undo),
+                                R.string.undo,
                                 "compact-more-undo",
                                 enabled = controlsEnabled && state.canUndo,
                             ) {
@@ -1494,7 +1562,7 @@ private fun CompactEditorTopBar(
                                 onUndo()
                             }
                             CompactMenuItem(
-                                stringResource(R.string.redo),
+                                R.string.redo,
                                 "compact-more-redo",
                                 enabled = controlsEnabled && state.canRedo,
                             ) {
@@ -1502,13 +1570,21 @@ private fun CompactEditorTopBar(
                                 onRedo()
                             }
                         }
-                        CompactMenuItem(stringResource(R.string.add_page), "compact-more-add-page", controlsEnabled) {
+                        CompactMenuItem(R.string.add_page, "compact-more-add-page", controlsEnabled) {
                             menuOpen = false
                             onAddPage()
                         }
-                        CompactMenuItem(stringResource(R.string.search), "compact-more-search", controlsEnabled) {
+                        CompactMenuItem(R.string.search, "compact-more-search", controlsEnabled) {
                             menuOpen = false
                             onSearch()
+                        }
+                        CompactMenuItem(R.string.focus_on, "hide-tools", controlsEnabled) {
+                            menuOpen = false
+                            onFocus()
+                        }
+                        CompactMenuItem(R.string.fit_sheet, "menu-fit", controlsEnabled) {
+                            menuOpen = false
+                            onFit()
                         }
                         FingerDrawingMenuItem(
                             checked = state.notebook?.fingerDrawing == true,
@@ -1519,7 +1595,7 @@ private fun CompactEditorTopBar(
                             },
                             modifier = Modifier.testTag("compact-more-finger-drawing"),
                         )
-                        CompactMenuItem(stringResource(R.string.export_pdf), "compact-more-export", controlsEnabled) {
+                        CompactMenuItem(R.string.export_pdf, "compact-more-export", controlsEnabled) {
                             menuOpen = false
                             onExport()
                         }
@@ -1530,11 +1606,11 @@ private fun CompactEditorTopBar(
                             modifier = Modifier.testTag("export-word-text"),
                             onClick = { menuOpen = false; onExportWord() },
                         )
-                        CompactMenuItem(stringResource(R.string.settings), "compact-more-settings", controlsEnabled) {
+                        CompactMenuItem(R.string.settings, "compact-more-settings", controlsEnabled) {
                             menuOpen = false
                             onSettings()
                         }
-                        if (onOpenBeside != null) CompactMenuItem(stringResource(R.string.open_beside), "open-beside", controlsEnabled) {
+                        if (onOpenBeside != null) CompactMenuItem(R.string.open_beside, "open-beside", controlsEnabled) {
                             menuOpen = false
                             onOpenBeside()
                         }
@@ -1564,7 +1640,15 @@ private fun FingerDrawingMenuItem(
     modifier: Modifier = Modifier,
 ) {
     DropdownMenuItem(
-        text = { Text(stringResource(R.string.draw_with_finger)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.draw_with_finger))
+                Text(
+                    stringResource(if (checked) R.string.input_dual_hint else R.string.input_pen_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
         enabled = enabled,
         trailingIcon = { Switch(checked = checked, onCheckedChange = null) },
         onClick = { onCheckedChange(!checked) },
@@ -1590,10 +1674,12 @@ internal fun CompactEditorPalette(
     enabled: Boolean = true,
     contentInsets: WindowInsets =
         WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+    shortcuts: @Composable () -> Unit = {},
+    bottomDock: Boolean = true,
 ) {
     var insertOpen by rememberSaveable { mutableStateOf(false) }
     var eraserMenuOpen by rememberSaveable { mutableStateOf(false) }
-    var optionsTool by remember { mutableStateOf<EditorTool?>(null) }
+    var optionsTool by remember(state.tool) { mutableStateOf<EditorTool?>(null) }
     val selectedState = stringResource(R.string.selection_state_selected)
     val notSelectedState = stringResource(R.string.selection_state_not_selected)
     val tools =
@@ -1605,23 +1691,25 @@ internal fun CompactEditorPalette(
             EditorTool.ERASER to "eraser",
             EditorTool.LASSO to "lasso",
         )
+    val controls: @Composable () -> Unit = {
+        val expandedTool = optionsTool
+        if (expandedTool == null) {
+            shortcuts()
+        } else {
+            BrushOptions(
+                tool = expandedTool,
+                enabled = enabled,
+                settings = settings,
+                onUpdate = onUpdateSettings,
+                modifier = Modifier.fillMaxWidth().windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal))
+                    .horizontalScroll(rememberScrollState()),
+            )
+        }
+    }
     Surface(Modifier.testTag("compact-palette")) {
         Column {
+            if (bottomDock) controls()
             HorizontalDivider()
-            if (optionsTool != null) {
-                BrushOptions(
-                    tool = requireNotNull(optionsTool),
-                    enabled = enabled,
-                    settings = settings,
-                    onUpdate = onUpdateSettings,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal))
-                            .horizontalScroll(rememberScrollState()),
-                )
-                HorizontalDivider()
-            }
             FlowRow(
                 modifier =
                     Modifier
@@ -1637,7 +1725,7 @@ internal fun CompactEditorPalette(
                         Surface(
                             enabled = enabled,
                             onClick = {
-                                if (tool == EditorTool.ERASER) {
+                                if (tool == EditorTool.ERASER && selectedTool) {
                                     eraserMenuOpen = true
                                 } else if (selectedTool && configurable) {
                                     optionsTool = if (optionsTool == tool) null else tool
@@ -1671,11 +1759,7 @@ internal fun CompactEditorPalette(
                                     painter = painterResource(toolIcon(tool)),
                                     contentDescription = toolLabel(tool),
                                     tint =
-                                        if (selectedTool) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        toolbarToolTint(tool, selectedTool, settings),
                                 )
                             }
                         }
@@ -1728,27 +1812,27 @@ internal fun CompactEditorPalette(
                         }
                     }
                     DropdownMenu(expanded = insertOpen && enabled, onDismissRequest = { insertOpen = false }) {
-                        CompactMenuItem(stringResource(R.string.text_object), "compact-insert-text") {
+                        CompactMenuItem(R.string.text_object, "compact-insert-text") {
                             insertOpen = false
                             onAddText()
                         }
-                        CompactMenuItem(stringResource(R.string.tool_image), "compact-insert-image") {
+                        CompactMenuItem(R.string.tool_image, "compact-insert-image") {
                             insertOpen = false
                             onAddImage()
                         }
-                        CompactMenuItem(stringResource(R.string.import_pdf), "compact-insert-pdf") {
+                        CompactMenuItem(R.string.import_pdf, "compact-insert-pdf") {
                             insertOpen = false
                             onImportPdf()
                         }
                         if (state.selectedStrokeIds.isNotEmpty()) {
                             CompactMenuItem(
-                                stringResource(R.string.convert_handwriting),
+                                R.string.convert_handwriting,
                                 "compact-insert-convert",
                             ) {
                                 insertOpen = false
                                 onConvertHandwriting()
                             }
-                            CompactMenuItem(stringResource(R.string.tool_shape), "compact-insert-shape") {
+                            CompactMenuItem(R.string.tool_shape, "compact-insert-shape") {
                                 insertOpen = false
                                 onCleanShape()
                             }
@@ -1756,19 +1840,36 @@ internal fun CompactEditorPalette(
                     }
                 }
             }
+            if (!bottomDock) controls()
         }
     }
 }
 
 @Composable
 private fun CompactMenuItem(
-    label: String,
+    label: Int,
     tag: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val icon = when (label) {
+        R.string.text_object, R.string.tool_text_box -> R.drawable.ic_text_fields
+        R.string.tool_image -> R.drawable.ic_photo
+        R.string.import_pdf -> R.drawable.ic_notebook
+        R.string.undo -> R.drawable.ic_undo
+        R.string.redo -> R.drawable.ic_redo
+        R.string.settings -> R.drawable.ic_tune
+        R.string.add_page -> R.drawable.ic_page_add
+        R.string.search -> R.drawable.ic_search
+        R.string.export_pdf -> R.drawable.ic_share
+        R.string.open_beside -> R.drawable.ic_workspace
+        R.string.focus_on -> R.drawable.ic_focus
+        R.string.fit_sheet -> R.drawable.ic_fit
+        else -> R.drawable.ic_stylus
+    }
     DropdownMenuItem(
-        text = { Text(label) },
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(icon), null) },
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.testTag(tag),
@@ -1789,17 +1890,7 @@ private fun BrushOptions(
     val widthRange = if (highlighter) HIGHLIGHTER_WIDTH_RANGE else PEN_WIDTH_RANGE
     val widthLabel = stringResource(if (highlighter) R.string.highlighter_width else R.string.pen_width)
     var customColorOpen by rememberSaveable(tool) { mutableStateOf(false) }
-    val colors =
-        if (highlighter) {
-            listOf(
-                Triple("yellow", R.string.brush_color_yellow, 0x66FFD54F),
-                Triple("pink", R.string.brush_color_pink, 0x66F48FB1),
-                Triple("green", R.string.brush_color_green, 0x6681C784),
-                Triple("blue", R.string.brush_color_blue, 0x6664B5F6),
-            )
-        } else {
-            PEN_COLOR_OPTIONS
-        }
+    val colors = if (highlighter) HIGHLIGHTER_COLORS else PEN_COLOR_OPTIONS
     Row(
         modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1827,18 +1918,7 @@ private fun BrushOptions(
             val label = stringResource(labelResource)
             Surface(
                 enabled = enabled,
-                onClick = {
-                    onUpdate { current ->
-                        if (highlighter) {
-                            current.copy(
-                                highlighterColorArgb =
-                                    (current.highlighterColorArgb and 0xFF000000.toInt()) or (colorArgb and 0x00FFFFFF),
-                            )
-                        } else {
-                            current.copy(penColorArgb = (current.penColorArgb and 0xFF000000.toInt()) or (colorArgb and 0x00FFFFFF))
-                        }
-                    }
-                },
+                onClick = { onUpdate { it.withBrushRgb(highlighter, colorArgb) } },
                 color = Color.Transparent,
                 border = BorderStroke(if (selectedColor) 2.dp else 1.dp, if (selectedColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                 shape = CircleShape,
@@ -2195,25 +2275,25 @@ internal fun EditorToolBar(
                     onClick = { insertOpen = true },
                 )
                 DropdownMenu(expanded = insertOpen && enabled, onDismissRequest = { insertOpen = false }) {
-                    CompactMenuItem(stringResource(R.string.tool_text_box), "toolbar-insert-text") {
+                    CompactMenuItem(R.string.tool_text_box, "toolbar-insert-text") {
                         insertOpen = false
                         onAddText()
                     }
-                    CompactMenuItem(stringResource(R.string.tool_image), "toolbar-insert-image") {
+                    CompactMenuItem(R.string.tool_image, "toolbar-insert-image") {
                         insertOpen = false
                         onAddImage()
                     }
-                    CompactMenuItem(stringResource(R.string.import_pdf), "toolbar-insert-pdf") {
+                    CompactMenuItem(R.string.import_pdf, "toolbar-insert-pdf") {
                         insertOpen = false
                         onImportPdf()
                     }
                     if (state.selectedStrokeIds.isNotEmpty()) {
-                        CompactMenuItem(stringResource(R.string.tool_shape), "toolbar-insert-shape") {
+                        CompactMenuItem(R.string.tool_shape, "toolbar-insert-shape") {
                             insertOpen = false
                             onCleanShape()
                         }
                         CompactMenuItem(
-                            stringResource(R.string.convert_handwriting),
+                            R.string.convert_handwriting,
                             "toolbar-insert-convert",
                         ) {
                             insertOpen = false
@@ -2497,6 +2577,8 @@ private fun EditorTopBar(
     title: String,
     fingerDrawing: Boolean,
     onFingerDrawing: (Boolean) -> Unit,
+    onFocus: () -> Unit,
+    onFit: () -> Unit,
     failed: Boolean,
     onBack: () -> Unit,
     onAddPage: () -> Unit,
@@ -2542,6 +2624,14 @@ private fun EditorTopBar(
                         Icon(painterResource(R.drawable.ic_more_vert), contentDescription = moreDescription)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        CompactMenuItem(R.string.focus_on, "hide-tools", controlsEnabled) {
+                            menuOpen = false
+                            onFocus()
+                        }
+                        CompactMenuItem(R.string.fit_sheet, "menu-fit", controlsEnabled) {
+                            menuOpen = false
+                            onFit()
+                        }
                         FingerDrawingMenuItem(
                             checked = fingerDrawing,
                             enabled = controlsEnabled,
@@ -2552,12 +2642,14 @@ private fun EditorTopBar(
                         )
                         if (onOpenBeside != null) DropdownMenuItem(
                             text = { Text(stringResource(R.string.open_beside)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_workspace), null) },
                             enabled = controlsEnabled,
                             modifier = Modifier.testTag("open-beside"),
                             onClick = { menuOpen = false; onOpenBeside() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.settings)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_tune), null) },
                             enabled = controlsEnabled,
                             onClick = {
                                 menuOpen = false
@@ -2566,6 +2658,7 @@ private fun EditorTopBar(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.export_pdf)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_share), null) },
                             enabled = controlsEnabled,
                             onClick = {
                                 menuOpen = false

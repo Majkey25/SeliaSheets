@@ -58,12 +58,13 @@ internal class LibraryViewModel(
                 didFail,
             ->
                 val visible = if (showTrash) trashed else active
+                val term = search.trim()
                 LibraryUiState(
                     query = search,
                     trash = showTrash,
                     notebooks =
-                        visible.filter { notebook ->
-                            notebook.title.contains(search.trim(), ignoreCase = true)
+                        if (term.isEmpty()) visible else visible.filter { notebook ->
+                            notebook.title.contains(term, ignoreCase = true)
                         },
                     failed = didFail,
                 )

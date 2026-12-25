@@ -2,6 +2,15 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.12.0] - 2026-12-26
+
+* Write with a pen or finger on a fresh install. Change the input mode for the open notebook in the editor. Existing notebooks and saved defaults keep their previous choice.
+* Pick ink colors and widths directly. Tap the eraser once to use it and again to choose a mode.
+* Move the toolbar to the top or bottom, hide tools while writing and fit the page after zooming.
+* Turn paper effects, page numbers, guides, swipe navigation and quick controls on or off. Display settings leave the document and its PDF export intact.
+* Switch the library between covers and a list. Filter favorites, sort by name or last edit, and clear the search in one tap.
+* Reuse the lasso outline as it grows and skip unnecessary tool checks during pointer movement.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added
