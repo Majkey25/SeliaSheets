@@ -118,6 +118,7 @@ internal class BackupExporter(
             pages = plan.pageCount,
             assets = plan.assetFiles.size,
             bytesWritten = counting.count,
+            exceedsRestoreBudget = plan.exceedsRestoreBudget,
         )
     }
 
@@ -153,7 +154,8 @@ internal class BackupExporter(
         var hasChapters = false
         var hasPdfSources = false
         var recordCount = 0
-        val memory = if (rollback) null else BackupMemoryBudget(heapBytes)
+        // A larger device can restore this archive. Never take away the user's only export route.
+        val memory = if (rollback) null else BackupMemoryBudget(heapBytes, estimateOnly = true)
         // Without a known restore location, reserve the full Android path limit for each entry.
         val directoryLength = stagingRoot?.let { restoreDirectory(it, UUID(0, 0).toString()).path.length } ?: 4096
         memory?.entry(RECORDS_ENTRY, directoryLength)
@@ -193,7 +195,7 @@ internal class BackupExporter(
                 }
             }
         }
-        return ExportPlan(notebookIds, pageCount, assetFiles, hasBlocks, hasChapters, hasPdfSources)
+        return ExportPlan(notebookIds, pageCount, assetFiles, hasBlocks, hasChapters, hasPdfSources, memory?.exceeded == true)
             .also(::validateChecksumMetadata)
     }
 
@@ -331,6 +333,7 @@ internal class BackupExporter(
         val hasBlocks: Boolean,
         val hasChapters: Boolean,
         val hasPdfSources: Boolean,
+        val exceedsRestoreBudget: Boolean,
     )
 
     private class WrittenCounts {

@@ -163,7 +163,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val blocksByPage = content.blocks.groupBy { it.pageId }
         val backgrounds = content.pages.filter { it.pdfSourceId != null }
         val images = content.elements.filter { it.kind == ElementKind.IMAGE.name }
-        val imageCount = images.size + backgrounds.size
+        val imageCount = images.size
         val photoPixels = images.sumOf {
             minOf(maxImageDecodePixels, exportImagePixels(imageCount, it.width, it.height))
         }

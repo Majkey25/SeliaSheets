@@ -123,7 +123,8 @@ internal class BackupViewModel @JvmOverloads constructor(
                     },
                 )
             }
-        application.getString(
+        if (summary.exceedsRestoreBudget) application.getString(R.string.backup_needs_more_memory)
+        else application.getString(
             R.string.backup_created,
             application.resources.getQuantityString(R.plurals.backup_notebook_count, summary.notebooks, summary.notebooks),
             application.resources.getQuantityString(R.plurals.backup_page_count, summary.pages, summary.pages),

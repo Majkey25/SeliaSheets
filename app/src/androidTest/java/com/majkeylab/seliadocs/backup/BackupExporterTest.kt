@@ -282,13 +282,14 @@ class BackupExporterTest {
         fun exporterAt(bytes: Long) = BackupExporter(source, assets, "test", heapBytes = bytes, stagingRoot = staging)
         fun validatorAt(bytes: Long) = BackupValidator(staging, { error("Unexpected PDF") }, heapBytes = bytes)
         val output = ByteArrayOutputStream()
-        exportUserLibrary(exporterAt(heap)) { output }
+        assertTrue(!exportUserLibrary(exporterAt(heap)) { output }.exceedsRestoreBudget)
         val archive = output.toByteArray()
         validatorAt(heap).validate(archive.inputStream()).use { assertEquals(indexBytes, it.index.indexBytes) }
 
         val smaller = exporterAt(heap - 1)
-        val failure = runCatching { exportUserLibrary(smaller) { error("Destination opened") } }.exceptionOrNull()
-        assertTrue(failure is BackupFailure.LimitExceeded && failure.field == "recordIndex")
+        val portable = ByteArrayOutputStream()
+        assertTrue(exportUserLibrary(smaller) { portable }.exceedsRestoreBudget)
+        validatorAt(heap).validate(portable.toByteArray().inputStream()).use { assertEquals(indexBytes, it.index.indexBytes) }
         val rejected = runCatching { validatorAt(heap - 1).validate(archive.inputStream()).close() }.exceptionOrNull()
         assertTrue(rejected is BackupFailure.LimitExceeded && rejected.field == "recordIndex")
 
@@ -305,16 +306,16 @@ class BackupExporterTest {
     }
 
     @Test
-    fun densePageIsRejectedBeforeWritingEvenForASingleNotebook() = runTest {
+    fun densePageKeepsAPortableBackupAndReportsTheRestoreLimit() = runTest {
         val notebook = repository.createNotebook(request("Dense page"))
         val page = repository.getPages(notebook).single()
         val ink = validTestStrokePayload()
         repeat(10) { repository.addStroke(page.id, ink) }
         val output = ByteArrayOutputStream()
         val limited = BackupExporter(repository, assets, "test", heapBytes = 64 * 1024, stagingRoot = assetRoot)
-        val failure = runCatching { limited.export(BackupScope.Selected(setOf(notebook)), output) }.exceptionOrNull()
-        assertTrue(failure is BackupFailure.LimitExceeded && failure.field == "pageContent")
-        assertEquals(0, output.size())
+        val summary = limited.export(BackupScope.Selected(setOf(notebook)), output)
+        assertTrue(summary.exceedsRestoreBudget)
+        assertTrue(output.size() > 0)
     }
 
     @Test
