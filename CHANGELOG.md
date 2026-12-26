@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to SeliaSheets are documented here.
+All notable changes to PenJot are documented here.
 
 ## [0.13.2] - 2026-12-26
 

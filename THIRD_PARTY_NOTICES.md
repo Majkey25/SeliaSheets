@@ -2,7 +2,7 @@
 
 The handwriting geometry libraries include the [Blood 0.0.23 runtime](https://github.com/anomalyco/blood/tree/v0.0.23). Both the Android and web packages include its [MIT notices](app/src/main/assets/licenses/BLOOD-MIT.txt).
 
-SeliaSheets includes open-source Android and Kotlin components, including AndroidX Activity, Compose, DataStore, Ink, Lifecycle, Room, Test, Kotlin Coroutines, and OkHttp. These components are distributed under their respective licenses, primarily Apache License 2.0.
+PenJot includes open-source Android and Kotlin components, including AndroidX Activity, Compose, DataStore, Ink, Lifecycle, Room, Test, Kotlin Coroutines, and OkHttp. These components are distributed under their respective licenses, primarily Apache License 2.0.
 
 Editor icons are adapted from Google Material Symbols © Google LLC
 (https://github.com/google/material-design-icons), distributed under Apache License 2.0.
