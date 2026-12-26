@@ -55,7 +55,9 @@ internal fun exportPdfBackgroundSizes(pages: List<PdfRenderSize>, photoPixels: L
 
 internal fun photoPixelShare(count: Int, backgrounds: List<PdfRenderSize> = emptyList()): Long {
     val reserved = backgrounds.sumOf { it.width.toLong() * it.height }
-    return (MAX_DOCUMENT_IMAGE_PIXELS - reserved).coerceAtLeast(0) / count.coerceAtLeast(1)
+    // Long PDFs can exhaust the target at 1x. Keep one decode budget for all photos
+    // together so a single photographed page stays legible in a long notebook.
+    return (MAX_DOCUMENT_IMAGE_PIXELS - reserved).coerceAtLeast(MAX_IMAGE_DECODE_PIXELS) / count.coerceAtLeast(1)
 }
 
 /** Shares the photo budget of a document, but never drops below one pixel per page unit. */

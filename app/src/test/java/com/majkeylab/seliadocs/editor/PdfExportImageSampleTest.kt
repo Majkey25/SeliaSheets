@@ -73,6 +73,8 @@ class PdfExportImageSampleTest {
         }
         assertEquals(2, sample(80, 80))
         assertEquals(1, sample(1, 88))
+        assertEquals(1, sample(1, 150))
+        assertEquals(2, sample(80, 150))
     }
 
     @Test
