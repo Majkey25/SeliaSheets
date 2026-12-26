@@ -1,5 +1,117 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#17291f"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data:"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-180.png"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css"><title>SeliaSheets</title>
-<header><strong>▤ SeliaSheets</strong><span>Private study notebooks</span><output id="status" role="status">Opening local library…</output></header>
-<main id="workspace" hidden><button id="libraryToggle" aria-expanded="false" aria-controls="library">Notebooks &amp; pages</button><aside id="library" aria-label="Notebook library"><form id="newBook"><label for="bookName">Notebooks</label><div class="row"><input id="bookName" placeholder="New notebook" maxlength="100" required><button>Add</button></div></form><nav id="books" aria-label="Notebooks"></nav><section><div class="sectionHead"><strong>Pages</strong><button type="button" id="selectPdf">Import PDF</button><input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden></div><nav id="pages" aria-label="Pages"></nav><div class="row wrap"><button id="newPage">+ Add page</button><button id="pageUp" aria-label="Move page earlier">↑</button><button id="pageDown" aria-label="Move page later">↓</button></div></section><section><strong>Library files</strong><div class="row wrap"><button id="backup">Backup</button><button id="restore">Import backup</button><input id="backupFile" type="file" accept=".json,application/json" hidden></div></section></aside>
-<div class="editor"><div class="sectionHead"><h1 id="bookTitle"></h1><button id="renameBook" type="button">Rename notebook</button></div><label for="pageTitle" class="sr">Page title</label><input id="pageTitle" maxlength="100" placeholder="Untitled page"><div class="tools" aria-label="Page tools"><button id="ink" aria-pressed="true">Pen</button><button id="type" aria-pressed="false">Text</button><button id="undo">Undo ink</button><label>Ink <input type="color" id="color" value="#17291f"></label><label>Paper <select id="pattern"><option value="ruled">Ruled</option><option value="plain">Plain</option><option value="grid">Grid</option><option value="dot">Dot</option></select></label><button id="print">Print / Save PDF</button></div>
-<div class="sheet ruled" id="sheet"><img id="pdfBackground" alt="Imported PDF page" hidden><textarea id="pageText" aria-label="Page text" spellcheck="true" readonly></textarea><canvas id="canvas" width="1000" height="1414" aria-label="Ink layer"></canvas></div><p class="hint">Notes stay in this browser. Export a backup before clearing site data or changing devices.</p></div></main><main id="printArea" hidden></main><script type="module" src="./app.mjs"></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7faf8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data:">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./style.css">
+  <title>SeliaSheets · Notebook</title>
+</head>
+<body>
+  <header>
+    <a class="brand" href="../" aria-label="SeliaSheets home"><img src="./icon-180.png" alt="" width="32" height="32"><strong>SeliaSheets</strong></a>
+    <button id="libraryToggle" data-icon="panel" aria-label="Notebooks and pages" aria-controls="library" aria-expanded="false"></button>
+    <h1 id="bookTitle"></h1>
+    <button id="renameBook" data-icon="rename" aria-label="Rename notebook"></button>
+    <output id="status" role="status">Opening local library…</output>
+    <button id="focus" data-icon="expand" aria-label="Focus mode" aria-pressed="false"></button>
+    <button id="settings" data-icon="sliders" aria-label="Workspace settings"></button>
+    <button id="files" data-icon="export" aria-label="Export and import"><span>Export</span></button>
+  </header>
+  <noscript>Turn on JavaScript to use the notebook. <a href="../privacy/">Privacy policy</a></noscript>
+  <main id="workspace" hidden>
+    <aside id="library" aria-label="Notebook library">
+      <label class="search" data-icon="search"><input id="find" type="search" aria-label="Search notebooks, pages and text" placeholder="Search notes"></label>
+      <nav id="results" aria-label="Search results" hidden></nav>
+      <div id="catalog">
+        <div class="sectionHead"><h2>Notebooks</h2><button id="create" data-icon="plus" aria-label="New notebook"></button></div>
+        <form id="newBook" hidden><input id="bookName" aria-label="Notebook name" placeholder="Notebook name" maxlength="100" required><button>Add</button></form>
+        <nav id="books" aria-label="Notebooks"></nav>
+        <div class="sectionHead"><h2>Pages</h2><button id="newPage" data-icon="plus" aria-label="Add page"></button></div>
+        <nav id="pages" aria-label="Pages"></nav>
+        <div class="reorder"><button id="pageUp" data-icon="up" aria-label="Move page earlier"></button><button id="pageDown" data-icon="down" aria-label="Move page later"></button></div>
+      </div>
+      <div class="foot">
+        <button id="selectPdf" data-icon="file">Import PDF</button>
+        <input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden>
+        <p>Stored in this browser. Back up your work before switching devices.</p>
+        <a href="../privacy/">Privacy</a> · <a href="../terms/">Terms</a> · <a href="../cookies/">Storage</a> · <a href="../refunds/">Refunds</a>
+      </div>
+    </aside>
+    <div class="editor">
+      <div class="bar" role="group" aria-label="Writing tools">
+        <div class="tools">
+          <button id="ink" data-icon="pen" aria-label="Pen" aria-pressed="true"></button>
+          <button id="marker" data-icon="marker" aria-label="Highlighter" aria-pressed="false"></button>
+          <button id="line" data-icon="line" aria-label="Straight line" aria-pressed="false"></button>
+          <button id="erase" data-icon="erase" aria-label="Stroke eraser" aria-pressed="false"></button>
+          <button id="type" data-icon="text" aria-label="Text" aria-pressed="false"></button>
+          <button id="pan" data-icon="hand" aria-label="Scroll page" aria-pressed="false"></button>
+        </div>
+        <div class="tools" id="history">
+          <button id="undo" data-icon="undo" aria-label="Undo ink" disabled></button>
+          <button id="redo" data-icon="redo" aria-label="Redo ink" disabled></button>
+        </div>
+        <div class="tools" id="palette">
+          <button data-color="#172e39" aria-label="Graphite"></button>
+          <button data-color="#285bcc" aria-label="Blue"></button>
+          <button data-color="#ca3942" aria-label="Red"></button>
+          <button data-color="#167a58" aria-label="Green"></button>
+          <button data-color="#ffbf24" aria-label="Yellow"></button>
+          <label class="custom" data-icon="plus" title="Custom color"><input id="color" type="color" value="#172e39" aria-label="Custom color"></label>
+          <button id="width" aria-label="Stroke width" aria-haspopup="dialog"><i></i></button>
+        </div>
+      </div>
+      <div class="stage">
+        <div class="pageHead"><input id="pageTitle" aria-label="Page title" maxlength="100" placeholder="Untitled page">
+          <button id="back" data-icon="back" aria-label="Previous page"></button>
+          <span id="position"></span>
+          <button id="next" data-icon="next" aria-label="Next page"></button>
+          <button id="append" data-icon="plus" aria-label="Add a new page"></button>
+        </div>
+        <div class="scrollPaper"><div class="paper">
+          <div class="sheet ruled" id="sheet">
+            <img id="pdfBackground" alt="Imported PDF page" hidden>
+            <textarea id="pageText" aria-label="Page text" spellcheck="true" readonly></textarea>
+            <canvas id="canvas" width="1000" height="1414" aria-label="Ink layer"></canvas>
+            <canvas id="live" width="1000" height="1414" aria-hidden="true"></canvas>
+          </div>
+        </div></div>
+        <p class="hint">Use the hand tool to scroll. <a href="../privacy/#web">How notes are stored</a></p>
+      </div>
+    </div>
+  </main>
+  <dialog id="sizeDialog" aria-labelledby="sizeTitle">
+    <div class="sectionHead"><h2 id="sizeTitle">Stroke width</h2><button data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="sizes"><button data-width="0.5">Fine</button><button data-width="1">Medium</button><button data-width="2">Bold</button></div>
+  </dialog>
+  <dialog id="preferences" aria-labelledby="optionsTitle">
+    <div class="sectionHead"><h2 id="optionsTitle">Workspace</h2><button data-close data-icon="close" aria-label="Close"></button></div>
+    <label>Paper<select id="pattern"><option value="ruled">Ruled</option><option value="plain">Plain</option><option value="grid">Grid</option><option value="dot">Dotted</option></select></label>
+    <label>Page zoom<select id="zoom"><option value="100">Fit width</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+    <label>Draw with a finger<input type="checkbox" id="finger" checked></label>
+    <label>Notebook binding<input type="checkbox" id="binding" checked></label>
+    <label>Show paper guides<input type="checkbox" id="guides" checked></label>
+    <label>Quick colors and widths<input type="checkbox" id="quick" checked></label>
+    <p>Use the hand tool to move around a magnified page. Turn off finger drawing to use touch for scrolling. Hiding guides does not affect printing.</p>
+  </dialog>
+  <dialog id="fileDialog" aria-labelledby="fileTitle">
+    <div class="sectionHead"><h2 id="fileTitle">Notebook files</h2><button data-close data-icon="close" aria-label="Close"></button></div>
+    <button id="print" data-icon="print">Print / Save PDF</button>
+    <button id="backup" data-icon="export">Back up all notebooks</button>
+    <button id="restore" data-icon="file">Import web backup</button>
+    <input id="backupFile" type="file" accept=".json,application/json" hidden>
+    <p>Backups contain unencrypted notes. Import adds copies. Android backups use a different format.</p>
+    <button id="remove" data-icon="trash">Delete this notebook</button>
+  </dialog>
+  <dialog id="confirmDelete" aria-labelledby="deleteTitle">
+    <h2 id="deleteTitle">Delete notebook?</h2><p id="deleteText"></p>
+    <button data-close>Cancel</button><button id="confirm">Delete permanently</button>
+  </dialog>
+  <div id="printArea" hidden></div>
+  <script type="module" src="./app.mjs"></script>
+</body></html>

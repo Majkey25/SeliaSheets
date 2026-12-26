@@ -56,6 +56,12 @@ def check() -> None:
                 assert tag == "a", f"Third-party resource: {path}: {reference}"
                 continue
             target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            if target == ROOT / "app" / "vendor" / "LICENSE":
+                assert tag == "a" and "pdfjs-dist/LICENSE" in (ROOT.parent / ".github/workflows/pages.yml").read_text()
+                continue
+            if target == ROOT / "app":
+                assert tag == "a" and (ROOT.parent / "web/index.html").is_file()
+                continue
             if target.is_dir():
                 target /= "index.html"
             assert target.is_relative_to(ROOT) and target.is_file(), f"Broken link: {path}: {reference}"

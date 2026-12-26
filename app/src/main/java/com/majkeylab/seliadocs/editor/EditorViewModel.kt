@@ -361,6 +361,10 @@ internal class EditorViewModel(
     private var presentationImportJob: Job? = null
     private val selectedPageId = MutableStateFlow<String?>(null)
     private val controls = MutableStateFlow(EditorControls(tool = initialTool))
+    private val strokePaths = StrokePathCache()
+
+    private fun pathOf(stroke: StrokeEntity): StrokePath =
+        strokePaths.get(stroke.id, stroke.inputs) { stroke.toStrokePath() }
     private val pendingRecognitionStrokeIds = mutableListOf<String>()
     private var pendingRecognitionPageId: String? = null
     private var pendingRecognitionLanguage: RecognitionLanguage? = null
@@ -713,7 +717,12 @@ internal class EditorViewModel(
             when (mode) {
                 EraserMode.STROKE -> {
                     withContext(Dispatchers.Default) {
-                        original.filterNot { stroke -> hitStrokePath(points, radius + stroke.size / 2f, stroke.toStrokePath()) }
+                        val bounds = EraserBounds(points)
+                        original.filterNot { stroke ->
+                            val reach = radius + stroke.size / 2f
+                            val path = pathOf(stroke)
+                            bounds.mayHit(path, reach) && hitStrokePath(points, reach, path)
+                        }
                     }
                 }
                 EraserMode.SEGMENT -> {
@@ -731,7 +740,7 @@ internal class EditorViewModel(
         val elements = withContext(Dispatchers.Default) {
             history.current.elements.filterNot { element -> hitShapePath(points, radius, element) }
         }
-        if (remaining.map(StrokeEntity::id) == original.map(StrokeEntity::id) &&
+        if (remaining.size == original.size && remaining.indices.all { remaining[it].id == original[it].id } &&
             elements.size == history.current.elements.size
         ) return@mutate
         if (elements.size == history.current.elements.size) {
@@ -750,7 +759,7 @@ internal class EditorViewModel(
     fun selectStrokes(pageId: String, lasso: List<CanvasPoint>) {
         dismissPdfSelection()
         val strokes = if (lasso.size < 3) emptyList() else
-            state.value.strokes.filter { it.pageId == pageId }.map(StrokeEntity::toStrokePath)
+            state.value.strokes.mapNotNull { if (it.pageId == pageId) pathOf(it) else null }
         controls.value =
             controls.value.copy(
                 selectedStrokeIds = selectStrokes(lasso, strokes),

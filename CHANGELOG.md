@@ -2,6 +2,14 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.13.0] - 2026-12-26
+
+* Android reuses decoded handwriting for lasso and whole-stroke eraser gestures. Distant strokes skip exact segment checks.
+* Android writing mode supports Ctrl+F for notebook search, Ctrl+N to add pages and Ctrl+Y to redo.
+* The [web editor](https://majkey25.github.io/SeliaSheets/app/) adds highlighting, straight lines, stroke erasing, undo and redo, search, paper zoom and optional binding. Users can choose pen-only or finger input.
+* In the web editor, drawing no longer repaints all previous strokes on every pointer movement. The editor remembers the last page. Users can delete individual notebooks.
+* The landing page now links directly to the web editor. Policies cover browser storage, backup limits, shared origins and deletion.
+
 ## [0.12.0] - 2026-12-26
 
 * Write with a pen or finger on a fresh install. Change the input mode for the open notebook in the editor. Existing notebooks and saved defaults keep their previous choice.
