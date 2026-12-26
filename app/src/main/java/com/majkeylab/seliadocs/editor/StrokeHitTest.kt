@@ -8,6 +8,34 @@ internal data class CanvasPoint(val x: Float, val y: Float)
 
 internal data class StrokePath(val id: String, val points: List<CanvasPoint>)
 
+/** Reuse decoded input across nearby gestures. Transforming a stroke can retain its ID. */
+internal class StrokePathCache(private val capacity: Int = 100_000) {
+    private class Entry(val bytes: ByteArray, val path: StrokePath) {
+        // Approximate storage in units of one point, including a fixed allowance for short strokes.
+        val weight = path.points.size + bytes.size / 8 + 16
+    }
+    private val paths = LinkedHashMap<String, Entry>(64, 0.75f, true)
+    private var weight = 0
+
+    fun get(id: String, bytes: ByteArray, decode: () -> StrokePath): StrokePath {
+        synchronized(paths) {
+            val known = paths[id]
+            if (known != null && known.bytes.contentEquals(bytes)) return known.path
+        }
+        val path = decode()
+        val entry = Entry(bytes, path)
+        if (entry.weight > capacity) return path
+        synchronized(paths) {
+            paths.put(id, entry)?.let { weight -= it.weight }
+            weight += entry.weight
+            while (weight > capacity) {
+                weight -= paths.remove(paths.keys.first())!!.weight
+            }
+        }
+        return path
+    }
+}
+
 internal data class EraserGesture(val points: List<CanvasPoint>, val radius: Float)
 
 internal fun selectStrokes(lasso: List<CanvasPoint>, strokes: List<StrokePath>): Set<String> {
@@ -16,14 +44,20 @@ internal fun selectStrokes(lasso: List<CanvasPoint>, strokes: List<StrokePath>):
     val right = lasso.maxOf(CanvasPoint::x)
     val top = lasso.minOf(CanvasPoint::y)
     val bottom = lasso.maxOf(CanvasPoint::y)
-    return strokes
-        .filter { stroke ->
-            val inside = stroke.points.count { point ->
-                point.x in left..right && point.y in top..bottom && point.inside(lasso)
+    return buildSet {
+        for (stroke in strokes) {
+            val majority = stroke.points.size / 2 + 1
+            var inside = 0
+            for ((index, point) in stroke.points.withIndex()) {
+                if (point.x in left..right && point.y in top..bottom && point.inside(lasso)) inside++
+                if (inside >= majority) {
+                    add(stroke.id)
+                    break
+                }
+                if (inside + stroke.points.lastIndex - index < majority) break
             }
-            inside > stroke.points.size / 2
         }
-        .mapTo(mutableSetOf(), StrokePath::id)
+    }
 }
 
 internal fun hitStroke(point: CanvasPoint, radius: Float, stroke: StrokePath): Boolean {
@@ -36,6 +70,29 @@ internal fun hitStroke(point: CanvasPoint, radius: Float, stroke: StrokePath): B
         }
     }
     return false
+}
+
+/** Exclude a stroke only if all its points lie beyond the same edge. */
+internal class EraserBounds(points: List<CanvasPoint>) {
+    private val left = points.minOf(CanvasPoint::x)
+    private val right = points.maxOf(CanvasPoint::x)
+    private val top = points.minOf(CanvasPoint::y)
+    private val bottom = points.maxOf(CanvasPoint::y)
+
+    fun mayHit(stroke: StrokePath, radius: Float): Boolean {
+        var before = true
+        var after = true
+        var above = true
+        var below = true
+        for (point in stroke.points) {
+            before = before && point.x + radius < left
+            after = after && point.x > right + radius
+            above = above && point.y + radius < top
+            below = below && point.y > bottom + radius
+            if (!before && !after && !above && !below) return true
+        }
+        return false
+    }
 }
 
 internal fun hitStrokePath(eraser: List<CanvasPoint>, radius: Float, stroke: StrokePath): Boolean {

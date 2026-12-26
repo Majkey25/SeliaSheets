@@ -1,6 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLibrary,validate,makeBackup,readBackup,appendBackup} from "./model.mjs";
+import {createLibrary,validate,makeBackup,readBackup,appendBackup,drawStroke,intersectsStroke} from "./model.mjs";
+
+test("wide translucent ink survives backup and rejects unsupported brush values",async()=>{
+  const lib=createLibrary(), strokes=lib.books[0].pages[0].strokes;
+  const stroke={scale:2,marker:true,color:"#ffbf24",points:[[5,9,.5],[999,1414,1]]};
+  strokes.push(stroke);
+  assert.deepEqual(await readBackup(makeBackup(lib)),lib);
+  stroke.scale=20;assert.throws(()=>validate(lib));
+  stroke.scale=1;stroke.marker="true";assert.throws(()=>validate(lib));
+});
+
+test("a fast eraser crosses sparse lines, respects marker width and misses nearby ink",()=>{
+  const line={points:[[0,100,.5],[100,100,.5]]};
+  assert.ok(intersectsStroke(line,[50,25],[50,175],0));
+  assert.ok(!intersectsStroke(line,[50,80],[50,85],0));
+  assert.ok(intersectsStroke({...line,marker:true},[50,80],[50,85],0));
+  assert.ok(!intersectsStroke(line,[115,100],[120,100],10));
+  assert.ok(intersectsStroke({points:[[50,75,.5]]},[50,75],[50,75],0));
+});
+
+test("one highlight composites once even across pressure changes",()=>{
+  const alphas=[];
+  const ctx={beginPath(){},moveTo(){},lineTo(){},stroke(){alphas.push(this.globalAlpha)}};
+  const points=[[1,1,.25],[2,2,.75],[3,4,.9]];
+  drawStroke(ctx,{points,color:"#123abc",marker:true});
+  drawStroke(ctx,{points,color:"#123abc"});
+  assert.deepEqual(alphas,[.35,1,1]);
+});
 test("editable ink/text backup round trips",async()=>{
   const base=createLibrary(),page=base.books[0].pages[0];
   Object.assign(page,{text:"Termodynamika",pattern:"grid",strokes:[{color:"#123abc",points:[[5,9,.5],[999,1414,1]]}]});

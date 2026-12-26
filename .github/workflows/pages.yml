@@ -41,7 +41,7 @@ jobs:
           cp -a site/. "$artifact/"
           # Do not silently overwrite a site path if app/ becomes occupied.
           mkdir "$artifact/app"
-          for file in index.html style.css app.mjs model.mjs pdf-import.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
+          for file in index.html style.css app.mjs model.mjs icons.mjs pdf-import.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
             cp "web/$file" "$artifact/app/$file"
           done
           mkdir "$artifact/app/vendor"

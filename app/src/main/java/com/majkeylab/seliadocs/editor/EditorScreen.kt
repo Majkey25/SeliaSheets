@@ -1086,6 +1086,18 @@ private fun EditorScreen(
                         return@onPreviewKeyEvent false
                     }
                     when {
+                        event.isCtrlPressed && event.key == Key.F -> {
+                            requestSearch()
+                            true
+                        }
+                        event.isCtrlPressed && event.key == Key.Y -> {
+                            sessionHolder.requestAction(EditorAction.Redo)
+                            true
+                        }
+                        event.isCtrlPressed && event.key == Key.N -> {
+                            addPage()
+                            true
+                        }
                         event.isCtrlPressed && event.key == Key.Z && event.isShiftPressed -> {
                             sessionHolder.requestAction(EditorAction.Redo)
                             true

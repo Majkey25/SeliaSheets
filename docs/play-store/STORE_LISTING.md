@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-Write with a pen or your finger. Switch input modes in each notebook, change ink color or width, or hide tools for more space. Move the toolbar and choose which paper details to show. Lines stay aligned with your writing when you resize a page. Find notebooks with a favorites filter, sorting and a new list view. Existing notebooks keep their input settings.
+Use Ctrl+F to search a notebook, Ctrl+N to add pages and Ctrl+Y to redo edits when you are not typing. The lasso and whole-stroke eraser reuse decoded handwriting and skip unnecessary geometry checks on busy pages.

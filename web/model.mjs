@@ -24,7 +24,9 @@ export function validate(data) {
       return {id:id(p.id), title:p.title, text:p.text, pattern:p.pattern, ...(p.pdfImage === undefined ? {} : {pdfImage:validPdfImage(p.pdfImage)}), strokes:p.strokes.map(s => {
         if (!s || typeof s.color !== "string" || !/^#[\da-f]{6}$/i.test(s.color) || !Array.isArray(s.points) || !s.points.length || s.points.length > 6000) fail();
         total += s.points.length;if(total > 450000) fail();
-        return {color:s.color,points:s.points.map(q => {
+        if (s.scale !== undefined && ![.5,1,2].includes(s.scale)) fail();
+        if (s.marker !== undefined && s.marker !== true) fail();
+        return {color:s.color,...(s.scale ? {scale:s.scale}:{}),...(s.marker ? {marker:true}:{}),points:s.points.map(q => {
           if (!Array.isArray(q) || q.length !== 3 || !real(q[0],0,PAGE_WIDTH) || !real(q[1],0,PAGE_HEIGHT) || !real(q[2],0,1)) fail();
           return [q[0],q[1],q[2]];
         })};
@@ -52,14 +54,50 @@ export function appendBackup(local, imported) {
   makeBackup(merged);
   return merged;
 }
-export function drawStroke(ctx,{color,points}) {
-  ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineCap="round";
-  const width = p => 2+5*p;
-  if (points.length===1) {
-    const [x,y,p]=points[0];ctx.beginPath();ctx.arc(x,y,width(p)/2,0,Math.PI*2);ctx.fill();return;
+export function drawStroke(ctx,{color,points,scale=1,marker=false}) {
+  ctx.strokeStyle=color;
+  ctx.fillStyle=color;
+  ctx.lineCap="round";
+  ctx.lineJoin="round";
+  const width = p => scale * (marker ? 30 : 2+5*p);
+  if (marker) ctx.globalAlpha=.35;
+  try {
+    if (points.length===1) {
+      const [x,y,p]=points[0];
+      ctx.beginPath();ctx.arc(x,y,width(p)/2,0,Math.PI*2);ctx.fill();return;
+    }
+    // One path avoids darker stripes at each sample of a translucent highlight.
+    if (marker || points.every(q => q[2]===points[0][2])) {
+      ctx.lineWidth=width(points[0][2]);
+      ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);
+      for(let i=1;i<points.length;i++) ctx.lineTo(points[i][0],points[i][1]);
+      ctx.stroke();return;
+    }
+    for(let i=1;i<points.length;i++){
+      const [x1,y1,p1]=points[i-1],[x2,y2,p2]=points[i];
+      ctx.lineWidth=width((p1+p2)/2);
+      ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    }
+  } finally { if (marker) ctx.globalAlpha=1; }
+}
+
+function distanceSq([x,y],[a,b],[c,d]) {
+  const dx=c-a,dy=d-b;
+  const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)));
+  return (x-a-t*dx)**2 + (y-b-t*dy)**2;
+}
+
+export function intersectsStroke({points,scale=1,marker},from,to,radius=10) {
+  const side=([a,b],[c,d],[x,y])=>(c-a)*(y-b)-(d-b)*(x-a);
+  for(let i=0;i<points.length;i++){
+    const a=points[Math.max(0,i-1)], b=points[i];
+    const reach=radius+scale*(marker?15:1+1.25*(a[2]+b[2]));
+    if(Math.max(from[0],to[0])+reach<Math.min(a[0],b[0]) ||
+       Math.min(from[0],to[0])-reach>Math.max(a[0],b[0]) ||
+       Math.max(from[1],to[1])+reach<Math.min(a[1],b[1]) ||
+       Math.min(from[1],to[1])-reach>Math.max(a[1],b[1])) continue;
+    if(side(a,b,from)*side(a,b,to)<0 && side(from,to,a)*side(from,to,b)<0) return true;
+    if(Math.min(distanceSq(from,a,b),distanceSq(to,a,b),distanceSq(a,from,to),distanceSq(b,from,to))<=reach**2) return true;
   }
-  for(let i=1;i<points.length;i++){
-    const [x1,y1,p1]=points[i-1],[x2,y2,p2]=points[i];ctx.lineWidth=width((p1+p2)/2);
-    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
-  }
+  return false;
 }

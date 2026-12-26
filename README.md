@@ -11,11 +11,17 @@
 
 SeliaSheets is a private, offline-first Android notebook for students. It combines ordered paper pages, AndroidX Ink, full-page typing, chapters, imported PDFs, images, smart shapes, local arithmetic, and editable backups.
 
-Download `0.12.0` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.12.0/SeliaSheets-0.12.0.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.12.0/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.12.0).
+[Open the web notebook on iPhone, iPad or desktop](https://majkey25.github.io/SeliaSheets/app/) · [Web privacy and storage](https://majkey25.github.io/SeliaSheets/privacy/#web)
+
+In Safari, choose Share → Add to Home Screen. The web edition saves locally on a shared GitHub Pages origin. Avoid sensitive data. It has separate web backups and no Android sync. See the [web guide](web/README.md).
+
+Download `0.13.0` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.0/SeliaSheets-0.13.0.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.0/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.13.0).
 
 New installations start with **Pen + finger**. Draw with one finger and use two to pan a zoomed page, turn pages at normal zoom or pinch to zoom. Tap **Pen + finger** to switch to **Pen only** and navigate with one finger. Your pen works in both modes. Existing notebooks and saved defaults keep their previous setting.
 
 Use the quick controls for ink colors and widths. Tap the active tool again for more options. Under **Settings → Workspace**, move the tools, hide the shortcuts, adjust the paper display or disable swipe navigation. Use **More → Hide tools** for more room to write. See [supported import formats and limits](docs/IMPORT_FORMATS.md).
+
+In Android writing mode, use Ctrl+F for search, Ctrl+N to open the add-pages dialog and Ctrl+Y to redo. These shortcuts leave text editing to the active field.
 
 Google Play distribution depends on its review and testing track. The GitHub APK and Google Play app use different signing keys. Keep the same distribution channel when updating to preserve your installation and data.
 
