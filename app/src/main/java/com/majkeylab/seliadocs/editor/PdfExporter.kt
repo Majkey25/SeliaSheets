@@ -25,7 +25,6 @@ import com.majkeylab.seliadocs.data.PageEntity
 import com.majkeylab.seliadocs.data.PAGE_TEXT_BOTTOM
 import com.majkeylab.seliadocs.data.PAGE_TEXT_MARGIN
 import com.majkeylab.seliadocs.data.PAGE_TEXT_TOP
-import com.majkeylab.seliadocs.data.PaperTemplate
 import com.majkeylab.seliadocs.data.PdfSourceEntity
 import com.majkeylab.seliadocs.data.pageTextLayout
 import com.majkeylab.seliadocs.pdf.fitPdfRenderSize
@@ -252,45 +251,6 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         }
         layout.draw(canvas)
         canvas.restoreToCount(saved)
-    }
-
-    private fun drawPaper(canvas: Canvas, page: PageEntity) {
-        val template = runCatching { PaperTemplate.valueOf(page.paper) }.getOrDefault(PaperTemplate.BLANK)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(213, 215, 220) }
-        val spacing = 28f
-        when (template) {
-            PaperTemplate.BLANK -> Unit
-            PaperTemplate.RULED -> {
-                var y = spacing
-                while (y < page.heightPoints) {
-                    canvas.drawLine(0f, y, page.widthPoints.toFloat(), y, paint)
-                    y += spacing
-                }
-            }
-            PaperTemplate.GRID -> {
-                var x = spacing
-                while (x < page.widthPoints) {
-                    canvas.drawLine(x, 0f, x, page.heightPoints.toFloat(), paint)
-                    x += spacing
-                }
-                var y = spacing
-                while (y < page.heightPoints) {
-                    canvas.drawLine(0f, y, page.widthPoints.toFloat(), y, paint)
-                    y += spacing
-                }
-            }
-            PaperTemplate.DOT -> {
-                var y = spacing
-                while (y < page.heightPoints) {
-                    var x = spacing
-                    while (x < page.widthPoints) {
-                        canvas.drawCircle(x, y, 1.3f, paint)
-                        x += spacing
-                    }
-                    y += spacing
-                }
-            }
-        }
     }
 
     private fun drawElement(canvas: Canvas, element: ElementEntity, documentImageCount: Int) {

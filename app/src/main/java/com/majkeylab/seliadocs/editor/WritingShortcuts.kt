@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.settings.AppSettings
@@ -142,6 +143,7 @@ internal fun WritingShortcuts(
 
 @Composable
 private fun WidthPresets(width: Float, highlighter: Boolean, enabled: Boolean, onSelect: (Float) -> Unit) {
+    val previewScale = if (highlighter) 5f else 2f
     var open by remember(highlighter) { mutableStateOf(false) }
     val description = stringResource(R.string.quick_width, width.toString())
     Box {
@@ -149,7 +151,7 @@ private fun WidthPresets(width: Float, highlighter: Boolean, enabled: Boolean, o
             val ink = MaterialTheme.colorScheme.onSurface
             Canvas(Modifier.size(24.dp).semantics { contentDescription = description }) {
                 drawLine(ink, Offset(3.dp.toPx(), center.y), Offset(21.dp.toPx(), center.y),
-                    (width / 2f).coerceIn(1f, 10f).dp.toPx(), StrokeCap.Round)
+                    (width / previewScale).coerceIn(1f, 14f).dp.toPx(), StrokeCap.Round)
             }
         }
         DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
@@ -161,10 +163,10 @@ private fun WidthPresets(width: Float, highlighter: Boolean, enabled: Boolean, o
                         val color = if (width == points.toFloat()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         Canvas(Modifier.size(32.dp)) {
                             drawLine(color, Offset(5.dp.toPx(), center.y), Offset(27.dp.toPx(), center.y),
-                                (points / if (highlighter) 5f else 2f).coerceAtLeast(1f).dp.toPx(), StrokeCap.Round)
+                                (points / previewScale).coerceAtLeast(1f).dp.toPx(), StrokeCap.Round)
                         }
                     },
-                    modifier = Modifier.testTag("quick-width-$points"),
+                    modifier = Modifier.testTag("quick-width-$points").semantics { selected = width == points.toFloat() },
                     onClick = { open = false; onSelect(points.toFloat()) },
                 )
             }

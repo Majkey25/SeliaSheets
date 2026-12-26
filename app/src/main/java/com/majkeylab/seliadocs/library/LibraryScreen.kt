@@ -64,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -321,6 +322,7 @@ private fun LibraryTopBar(
                     LibraryOrder.entries.forEach { option ->
                         DropdownMenuItem(
                             text = { Text(stringResource(option.label)) },
+                            modifier = Modifier.semantics { selected = option == order },
                             leadingIcon = { androidx.compose.material3.RadioButton(selected = option == order, onClick = null) },
                             onClick = { sortOpen = false; onOrder(option) },
                         )

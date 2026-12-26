@@ -246,6 +246,18 @@ class EditorWorkspaceFlowTest {
         assertEquals(EditorAction.WorkspaceSave(9), holder.takeReadyAction())
     }
 
+    @Test fun hiddenToolsInInactivePaneDoNotInterceptBack() {
+        val titles = fixture()
+        openBeside(titles.second)
+        menu(1)
+        rule.onNodeWithTag("hide-tools").performClick()
+        waitFor(hasTestTag("show-tools") and inPane(1))
+        paneNode(0, "workspace-pane-header").performTouchInput { click(Offset(8f, height / 2f)) }
+        androidx.test.espresso.Espresso.pressBack()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("secondary-editor")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithTag("primary-editor").assertIsDisplayed()
+    }
+
     @Test fun systemBackDismissesActiveSecondaryPdfSelectionBeforeClosingPane() {
         val titles = fixture()
         openBeside(titles.second)

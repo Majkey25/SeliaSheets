@@ -1417,24 +1417,33 @@ class EditorCompactUiTest {
 
     @Test
     fun quickControlsAndFocusKeepTheSelectedBrush() {
-        openCompactEditor()
-        rule.onNodeWithTag("quick-color-blue").performClick()
-        rule.waitUntil(5_000) {
-            runCatching { rule.onNodeWithTag("quick-color-blue").assertIsSelected() }.isSuccess
+        val settings = SettingsRepository.create(rule.activity.application)
+        val previous = runBlocking { settings.settings.first() }
+        try {
+            runBlocking { settings.update { it.copy(quickTools = true, penWidth = 4f, penColorArgb = 0xFF202124.toInt()) } }
+            openCompactEditor()
+            rule.onNodeWithTag("quick-color-blue").performClick()
+            rule.waitUntil(5_000) {
+                runCatching { rule.onNodeWithTag("quick-color-blue").assertIsSelected() }.isSuccess
+            }
+            rule.onNodeWithTag("quick-width").performClick()
+            rule.onNodeWithTag("quick-width-8").performClick()
+            rule.onNodeWithTag("compact-more").performClick()
+            rule.onNodeWithTag("hide-tools").performClick()
+            rule.onNodeWithTag("compact-palette").assertDoesNotExist()
+            rule.onNodeWithTag("page-paper").assertIsDisplayed()
+            rule.onNodeWithTag("show-tools").performClick()
+            rule.onNodeWithTag("quick-color-blue").assertIsSelected()
+            rule.onNodeWithTag("compact-tool-pen").performClick()
+            rule.onNodeWithTag("writing-shortcuts").assertDoesNotExist()
+            assertEquals(8f, rule.onNodeWithTag("brush-width-slider").fetchSemanticsNode()
+                .config[SemanticsProperties.ProgressBarRangeInfo].current)
+            rule.onNodeWithTag("brush-color-blue").assertIsSelected()
+        } finally {
+            runBlocking {
+                settings.update { it.copy(quickTools = previous.quickTools, penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
+            }
         }
-        rule.onNodeWithTag("quick-width").performClick()
-        rule.onNodeWithTag("quick-width-8").performClick()
-        rule.onNodeWithTag("compact-more").performClick()
-        rule.onNodeWithTag("hide-tools").performClick()
-        rule.onNodeWithTag("compact-palette").assertDoesNotExist()
-        rule.onNodeWithTag("page-paper").assertIsDisplayed()
-        rule.onNodeWithTag("show-tools").performClick()
-        rule.onNodeWithTag("quick-color-blue").assertIsSelected()
-        rule.onNodeWithTag("compact-tool-pen").performClick()
-        rule.onNodeWithTag("writing-shortcuts").assertDoesNotExist()
-        assertEquals(8f, rule.onNodeWithTag("brush-width-slider").fetchSemanticsNode()
-            .config[SemanticsProperties.ProgressBarRangeInfo].current)
-        rule.onNodeWithTag("brush-color-blue").assertIsSelected()
     }
 
     @Test

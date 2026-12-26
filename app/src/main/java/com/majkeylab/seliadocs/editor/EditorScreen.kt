@@ -1008,7 +1008,10 @@ private fun EditorScreen(
     }
     var focused by rememberSaveable { mutableStateOf(false) }
     var fitRequest by remember { mutableStateOf(0) }
-    BackHandler(enabled = focused && editable && !contentsOpen && !searchOpen && inlineTextDraft == null && state.tool != EditorTool.TYPE) {
+    BackHandler(
+        enabled = focused && editable && ownsTextFocus && !hasPdfSelection &&
+            !contentsOpen && !searchOpen && inlineTextDraft == null && state.tool != EditorTool.TYPE,
+    ) {
         focused = false
     }
     val display = PaperDisplay(settings.paperEffects, settings.paperGuides, settings.paperNumbers, settings.swipePages)
@@ -1121,12 +1124,13 @@ private fun EditorScreen(
                             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = { focused = false }, modifier = Modifier.testTag("show-tools")) {
-                                Icon(painterResource(R.drawable.ic_workspace), null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.focus_off))
+                            Box(Modifier.weight(1f)) {
+                                TextButton(onClick = { focused = false }, modifier = Modifier.testTag("show-tools")) {
+                                    Icon(painterResource(R.drawable.ic_workspace), null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.focus_off), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
-                            Spacer(Modifier.weight(1f))
                             ToolbarIconAction(R.drawable.ic_fit, R.string.fit_sheet, "focus-fit", inputEnabled) { fitRequest++ }
                             ToolbarIconAction(R.drawable.ic_undo, R.string.undo, "focus-undo", toolbarState.canUndo) {
                                 sessionHolder.requestAction(EditorAction.Undo)

@@ -107,7 +107,6 @@ import com.majkeylab.seliadocs.data.PAGE_TEXT_BOTTOM
 import com.majkeylab.seliadocs.data.PAGE_TEXT_MARGIN
 import com.majkeylab.seliadocs.data.PAGE_TEXT_MAX_LENGTH
 import com.majkeylab.seliadocs.data.PAGE_TEXT_TOP
-import com.majkeylab.seliadocs.data.PaperTemplate
 import com.majkeylab.seliadocs.data.StrokeEntity
 import com.majkeylab.seliadocs.data.TEXT_ELEMENT_MAX_LENGTH
 import com.majkeylab.seliadocs.data.pageTextFits
@@ -671,7 +670,7 @@ private fun Paper(
                     } else {
                         null
                     }
-                if (display.guides) PaperPattern(page.paper, Modifier.fillMaxSize())
+                if (display.guides) PaperPattern(page, Modifier.fillMaxSize())
                 if (display.effects && !isPdfPage) {
                     Box(Modifier.fillMaxSize().drawWithCache {
                         val shade = ComposeBrush.horizontalGradient(
@@ -1450,45 +1449,3 @@ private fun brushFor(
         EditorTool.LASSO,
         -> InkCodec.createBrush(BrushKind.RESPONSIVE_PEN, penColorArgb, penWidth)
     }
-
-@Composable
-private fun PaperPattern(value: String, modifier: Modifier) {
-    val template = runCatching { PaperTemplate.valueOf(value) }.getOrDefault(PaperTemplate.BLANK)
-    Canvas(modifier) {
-        val lineColor = Color(0xFFD5D7DC)
-        val spacing = 28.dp.toPx()
-        when (template) {
-            PaperTemplate.BLANK -> Unit
-            PaperTemplate.RULED -> {
-                var y = spacing
-                while (y < size.height) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(0f, y), end = androidx.compose.ui.geometry.Offset(size.width, y))
-                    y += spacing
-                }
-            }
-            PaperTemplate.GRID -> {
-                var x = spacing
-                while (x < size.width) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(x, 0f), end = androidx.compose.ui.geometry.Offset(x, size.height))
-                    x += spacing
-                }
-                var y = spacing
-                while (y < size.height) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(0f, y), end = androidx.compose.ui.geometry.Offset(size.width, y))
-                    y += spacing
-                }
-            }
-            PaperTemplate.DOT -> {
-                var y = spacing
-                while (y < size.height) {
-                    var x = spacing
-                    while (x < size.width) {
-                        drawCircle(lineColor, radius = 1.3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, y))
-                        x += spacing
-                    }
-                    y += spacing
-                }
-            }
-        }
-    }
-}
