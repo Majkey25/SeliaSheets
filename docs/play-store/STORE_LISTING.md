@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-The lasso and both eraser modes now use a native calculation for dense handwriting on supported Android devices. Your notebooks and undo history keep the same format.
+SeliaSheets is now PenJot. Your notebooks and handwriting stay in place. You can still open existing backups, and new backup names start with PenJot.
