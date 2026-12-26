@@ -140,6 +140,9 @@ dialog input{width:22px;height:22px}
 }
 @media(max-width:365px){#palette button,.custom{min-width:36px}#renameBook{min-width:30px;padding:0}}
 @media(max-height:520px){header,.bar{position:static}}
+/* Measure wrapping at the same width before invoking the browser print dialog. */
+.printPage .sheet{width:190mm;height:268mm}
+@media screen{#printArea{position:absolute;left:-300mm;top:0;width:210mm}}
 @media print{
   @page{size:A4;margin:0}
   body,:root{background:white;padding:0}

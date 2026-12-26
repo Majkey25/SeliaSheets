@@ -1,5 +1,22 @@
 export const PAGE_WIDTH = 1000, PAGE_HEIGHT = 1414;
 export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
+export const MAX_POINTS = 450000;
+export const encodedSize = value => new TextEncoder().encode(JSON.stringify(value)).length;
+
+// Keep edits exportable without serializing every page on each pointer-up.
+export function backupBudget(library) {
+  let bytes=encodedSize(library), points=0;
+  for(const book of library.books)for(const page of book.pages){
+    for(const stroke of page.strokes)points+=stroke.points.length;
+  }
+  return (addedBytes,addedPoints=0)=>{
+    if(addedBytes>0 && bytes+addedBytes>MAX_BACKUP_BYTES)return false;
+    if(addedPoints>0 && points+addedPoints>MAX_POINTS)return false;
+    bytes+=addedBytes;
+    points+=addedPoints;
+    return true;
+  };
+}
 export const patterns = new Set(["ruled","plain","grid","dot"]);
 const uid = () => globalThis.crypto.randomUUID();
 export const createPage = (title = "") => ({id:uid(),title,text:"",pattern:"ruled",strokes:[]});
@@ -23,7 +40,7 @@ export function validate(data) {
       if (!p || !boundedString(p.title,100) || !boundedString(p.text,150000) || !patterns.has(p.pattern) || !Array.isArray(p.strokes) || p.strokes.length > 10000) fail();
       return {id:id(p.id), title:p.title, text:p.text, pattern:p.pattern, ...(p.pdfImage === undefined ? {} : {pdfImage:validPdfImage(p.pdfImage)}), strokes:p.strokes.map(s => {
         if (!s || typeof s.color !== "string" || !/^#[\da-f]{6}$/i.test(s.color) || !Array.isArray(s.points) || !s.points.length || s.points.length > 6000) fail();
-        total += s.points.length;if(total > 450000) fail();
+        total += s.points.length;if(total > MAX_POINTS) fail();
         if (s.scale !== undefined && ![.5,1,2].includes(s.scale)) fail();
         if (s.marker !== undefined && s.marker !== true) fail();
         return {color:s.color,...(s.scale ? {scale:s.scale}:{}),...(s.marker ? {marker:true}:{}),points:s.points.map(q => {

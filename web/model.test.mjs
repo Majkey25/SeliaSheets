@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLibrary,validate,makeBackup,readBackup,appendBackup,drawStroke,intersectsStroke} from "./model.mjs";
+import {createLibrary,validate,makeBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+
+test("the last valid backup survives a failed addition and erasing releases capacity",()=>{
+  const library=createLibrary(),reserve=backupBudget(library);
+  const room=MAX_BACKUP_BYTES-encodedSize(library);
+  assert.ok(reserve(room,MAX_POINTS));
+  assert.ok(!reserve(0,1));
+  assert.ok(!reserve(1));
+  assert.ok(reserve(-12,-1));
+  assert.ok(!reserve(12,2));
+  assert.ok(reserve(12,1));
+  assert.equal(encodedSize("ø"),4);
+});
 
 test("wide translucent ink survives backup and rejects unsupported brush values",async()=>{
   const lib=createLibrary(), strokes=lib.books[0].pages[0].strokes;
