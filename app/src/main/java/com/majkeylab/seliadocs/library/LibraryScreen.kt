@@ -165,7 +165,12 @@ internal fun LibraryScreen(
                     favorites = favorites,
                     onFilter = { favorites = it; gridState.requestScrollToItem(0) },
                     order = order,
-                    onOrder = { order = it; gridState.requestScrollToItem(0) },
+                    onOrder = {
+                        if (order != it) {
+                            order = it
+                            gridState.requestScrollToItem(0)
+                        }
+                    },
                     list = settings.libraryList,
                     onViewChange = { onUpdateSettings { it.copy(libraryList = !it.libraryList) } },
                 )
