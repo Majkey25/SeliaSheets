@@ -12,6 +12,8 @@ const icons = {
   expand:"M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6",
   sliders:"M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
   export:"M12 15V2 M7 7l5-5 5 5 M4 12v9h16v-9",
+  notebook:"M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M8 3v18 M11 8h5",
+  library:"M3 4h4v16H3z M10 4v16 M13 5l4-1 4 15-4 1z",
   file:"M5 3h9l5 5v13H5z M14 3v6h5 M9 15h6 M12 12v6",
   print:"M6 9V3h12v6 M6 18H3V9h18v9h-3 M6 14h12v8H6z",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",

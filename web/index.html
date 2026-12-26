@@ -102,11 +102,18 @@
   <dialog id="fileDialog" aria-labelledby="fileTitle">
     <div class="sectionHead"><h2 id="fileTitle">Notebook files</h2><button data-close data-icon="close" aria-label="Close"></button></div>
     <button id="print" data-icon="print">Print / Save PDF</button>
-    <button id="backup" data-icon="export">Back up all notebooks</button>
+    <button id="backupBook" data-icon="notebook" aria-describedby="backupNotice"><span>Back up this notebook<small id="backupName"></small></span></button>
+    <button id="backup" data-icon="library" aria-haspopup="dialog" aria-describedby="backupNotice">Back up all notebooks…</button>
+    <p id="backupNotice">JSON backups are unencrypted. Keep them private.</p>
     <button id="restore" data-icon="file">Import web backup</button>
     <input id="backupFile" type="file" accept=".json,application/json" hidden>
-    <p>Backups contain unencrypted notes. Import adds copies. Android backups use a different format.</p>
+    <p>Import adds copies. Android backups use a different format.</p>
     <button id="remove" data-icon="trash">Delete this notebook</button>
+  </dialog>
+  <dialog id="confirmBackup" aria-labelledby="backupTitle" aria-describedby="backupDetails">
+    <h2 id="backupTitle">Back up all notebooks?</h2>
+    <p id="backupDetails">Anyone with this unencrypted file can read every page, including handwriting and imported PDF pages.</p>
+    <div><button data-close autofocus>Cancel</button><button id="downloadAll">Download all</button></div>
   </dialog>
   <dialog id="confirmDelete" aria-labelledby="deleteTitle">
     <h2 id="deleteTitle">Delete notebook?</h2><p id="deleteText"></p>

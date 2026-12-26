@@ -98,7 +98,11 @@ dialog h2{font-size:20px}
 dialog label,#fileDialog>button{display:flex;justify-content:space-between;align-items:center;min-height:54px;border-top:1px solid var(--edge)}
 dialog p{margin:14px 0}
 dialog input{width:22px;height:22px}
-#fileDialog>button{width:100%;justify-content:flex-start;border-radius:0;padding-inline:0}
+#fileDialog>button{width:100%;justify-content:flex-start;border-radius:0;padding-inline:0;text-align:left}
+#backupBook span{min-width:0;padding-block:10px}
+#backupName{display:block;color:var(--muted);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#confirmBackup>div{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+#downloadAll{background:var(--teal);color:white;padding-inline:14px}
 #remove,#confirm{color:#aa3139}
 #sizes{justify-content:space-between}
 .focus .bar,.focus aside,.railClosed aside{display:none}

@@ -1,5 +1,5 @@
 import "./icons.mjs";
-import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize} from "./model.mjs";
+import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize} from "./model.mjs";
 const $=id=>document.getElementById(id);
 const DB="SeliaSheets-web";
 let importing=false;
@@ -180,6 +180,8 @@ function render(){
   renderNav("books",library.books,b.id,item=>pick(item));renderNav("pages",b.pages,p.id,item=>pick(b,item));
   $("pageUp").disabled=b.pages[0]===p;$("pageDown").disabled=b.pages.at(-1)===p;
   $("bookTitle").textContent=b.title;$("pageTitle").value=p.title;$("pageText").value=p.text;
+  $("backupName").textContent=b.title;
+  $("backup").hidden=library.books.length<2;
   $("sheet").className="sheet "+p.pattern;$("pattern").value=p.pattern;
   const background=$("pdfBackground");background.hidden=!p.pdfImage;
   if(p.pdfImage)background.src=p.pdfImage;else background.removeAttribute("src");
@@ -422,9 +424,24 @@ document.addEventListener("keydown",e=>{
 function download(blob,name){
   const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
-$("backup").onclick=()=>{try{$("fileDialog").close();download(makeBackup(library),"seliasheets-web-backup.json");}catch(e){status(e.message,true);}};
+$("backupBook").onclick=()=>{
+  $("fileDialog").close();
+  try{download(makeNotebookBackup(library,bookId),"seliasheets-notebook.json");}
+  catch(e){status(e.message,true);}
+};
+$("backup").onclick=()=>{
+  $("backupTitle").textContent="Back up all "+library.books.length+" notebooks?";
+  $("confirmBackup").showModal();
+};
+$("downloadAll").onclick=()=>{
+  $("confirmBackup").close();
+  $("fileDialog").close();
+  try{download(makeBackup(library),"seliasheets-web-backup.json");}
+  catch(e){status(e.message,true);}
+};
 function setImporting(value){
   importing=value;
+  $("files").disabled=value;
   $("selectPdf").disabled=value;
   $("remove").disabled=value||storageBlocked;
   $("restore").disabled=value;

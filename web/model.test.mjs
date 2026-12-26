@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLibrary,validate,makeBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+
+test("an editable copy includes only the selected book, even when titles match",async()=>{
+  const library=createLibrary(),first=library.books[0],second=createBook(first.title);
+  first.pages[0].text="Other notebook";
+  second.pages[0].text="Class notes";
+  second.pages[0].strokes.push({color:"#123456",points:[[5,9,.5]]});
+  second.pages.push({...createPage("Diagram"),pdfImage:"data:image/jpeg;base64,AA=="});
+  library.books.push(second);
+  const copy=await readBackup(makeNotebookBackup(library,second.id));
+  assert.deepEqual(copy.books,[second]);
+  const restored=appendBackup(library,copy);
+  assert.equal(restored.books.length,3);
+  assert.notEqual(restored.books.at(-1).id,second.id);
+  assert.equal(library.books.length,2);
+  assert.deepEqual(await readBackup(makeBackup(library)),library);
+});
+
+test("an absent selection cannot default to a different notebook or the entire library",()=>{
+  for(const id of [undefined,null,"","removed-id"]){
+    assert.throws(()=>makeNotebookBackup(createLibrary(),id),/Select a notebook/);
+  }
+});
 
 test("the last valid backup survives a failed addition and erasing releases capacity",()=>{
   const library=createLibrary(),reserve=backupBudget(library);

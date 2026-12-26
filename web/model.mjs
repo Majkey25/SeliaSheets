@@ -57,6 +57,11 @@ export function makeBackup(data) {
   if (blob.size > MAX_BACKUP_BYTES) throw new Error("The library is too large for this backup format.");
   return blob;
 }
+export function makeNotebookBackup(library, bookId) {
+  const book=library.books.find(item=>item.id===bookId);
+  if(!book) throw new Error("Select a notebook to back up.");
+  return makeBackup({format:library.format,version:library.version,books:[book]});
+}
 export async function readBackup(file) {
   if (!file || file.size > MAX_BACKUP_BYTES) throw new Error("Backup exceeds the 32 MB limit.");
   return validate(JSON.parse(await file.text()));
