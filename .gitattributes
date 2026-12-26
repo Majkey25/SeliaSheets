@@ -3,3 +3,4 @@ app/src/main/assets/presentation/renderer.js -text linguist-vendored
 *.pptx binary
 docs/third-party/pptx-renderer-1.3.0.patch text eol=lf
 tools/presentation/** text eol=lf
+tools/test-web-eraser.sh text eol=lf

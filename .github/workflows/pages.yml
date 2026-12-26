@@ -6,6 +6,10 @@ on:
     paths:
       - "site/**"
       - "web/**"
+      - "tools/setup-blood.sh"
+      - "tools/test-eraser.mjs"
+      - "tools/test-web-eraser.sh"
+      - "app/src/main/assets/licenses/BLOOD-MIT.txt"
       - ".github/workflows/pages.yml"
       - ".github/scripts/test_site.py"
   workflow_dispatch:
@@ -29,6 +33,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check policy pages
         run: python3 .github/scripts/test_site.py
+      - name: Install Blood and the Android NDK
+        run: bash tools/setup-blood.sh
+      - name: Build and verify the eraser
+        run: bash tools/test-web-eraser.sh
       - name: Install pinned browser PDF renderer
         run: npm ci --prefix web --ignore-scripts --omit=optional --no-audit
       - name: Test SeliaSheets Web
@@ -41,10 +49,11 @@ jobs:
           cp -a site/. "$artifact/"
           # Do not silently overwrite a site path if app/ becomes occupied.
           mkdir "$artifact/app"
-          for file in index.html style.css app.mjs model.mjs icons.mjs pdf-import.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
+          for file in index.html style.css app.mjs model.mjs eraser.mjs eraser.wasm icons.mjs pdf-import.mjs manifest.webmanifest sw.js icon.svg icon-180.png icon-192.png icon-512.png; do
             cp "web/$file" "$artifact/app/$file"
           done
           mkdir "$artifact/app/vendor"
+          cp app/src/main/assets/licenses/BLOOD-MIT.txt "$artifact/app/vendor/"
           cp web/node_modules/pdfjs-dist/legacy/build/pdf.mjs web/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs "$artifact/app/vendor/"
           cp web/node_modules/pdfjs-dist/LICENSE "$artifact/app/vendor/LICENSE"
           # Before upload, every legacy file must still match its source.

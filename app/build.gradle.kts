@@ -24,6 +24,7 @@ require(distributionChannel == null || distributionChannel in setOf("play", "git
 }
 
 android {
+    ndkVersion = "28.2.13676358"
     namespace = "com.majkeylab.seliadocs"
     compileSdk = 37
 
@@ -31,8 +32,8 @@ android {
         applicationId = "com.majkeylab.seliadocs"
         minSdk = 29
         targetSdk = 37
-        versionCode = 36
-        versionName = "0.13.0"
+        versionCode = 37
+        versionName = "0.13.1"
         testInstrumentationRunner = "com.majkeylab.seliadocs.SeliaSheetsTestRunner"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         buildConfigField("boolean", "EXTERNAL_DONATIONS_ENABLED", (distributionChannel == "github").toString())
@@ -103,6 +104,20 @@ ksp {
 }
 
 val inkVersion = "1.1.0-alpha14"
+
+val bloodJni = layout.buildDirectory.dir("generated/blood/jniLibs")
+val ndkHome = androidComponents.sdkComponents.ndkDirectory
+val buildBlood = tasks.register<Exec>("buildBlood") {
+    val script = rootProject.file("tools/build-blood.py")
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    inputs.file(script)
+    inputs.files(rootProject.fileTree("blood") { include("*.blood", "*.c", "*.h") })
+    inputs.property("ndkVersion", android.ndkVersion)
+    outputs.dir(bloodJni)
+    commandLine(python, script, "seliaink", ndkHome.get(), bloodJni.get())
+}
+android.sourceSets.getByName("main").jniLibs.directories.add(bloodJni.get().asFile.absolutePath)
+tasks.named("preBuild") { dependsOn(buildBlood) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")

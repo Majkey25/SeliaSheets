@@ -302,6 +302,7 @@ internal const val MIN_TRANSFORMED_BRUSH_SIZE = 0.5f
 internal fun StrokeEntity.eraseSegments(
     eraser: List<CanvasPoint>,
     radius: Float,
+    geometry: StrokeGeometry = StrokeGeometry(eraser),
     idFactory: () -> String,
 ): List<StrokeEntity> {
     require(radius > 0f)
@@ -326,8 +327,16 @@ internal fun StrokeEntity.eraseSegments(
     }
     if (before || after || above || below) return listOf(this)
     val samples = denseSamples(batch, (radius / 2f).coerceAtMost(8f))
+    val mask = geometry.mask(samples.size, radius) {
+        val data = FloatArray(2 * samples.size)
+        samples.forEachIndexed { index, sample ->
+            data[2 * index] = sample.x
+            data[2 * index + 1] = sample.y
+        }
+        data
+    }
     val erased =
-        samples.map { sample ->
+        mask?.map { it.toInt() != 0 } ?: samples.map { sample ->
             val point = CanvasPoint(sample.x, sample.y)
             if (eraser.size == 1) {
                 distanceSquared(point, eraser.single()) <= radius * radius

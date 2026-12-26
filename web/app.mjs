@@ -1,5 +1,8 @@
 import "./icons.mjs";
-import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize} from "./model.mjs";
+import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,backupBudget,encodedSize} from "./model.mjs";
+import {loadEraser,startEraser} from "./eraser.mjs";
+let eraserKernel;
+loadEraser().then(kernel=>{eraserKernel=kernel;});
 const $=id=>document.getElementById(id);
 const DB="SeliaSheets-web";
 let importing=false;
@@ -283,9 +286,7 @@ function paintLive(){
 function eraseTo(to){
   const page=activePage();
   const had=live.removed.size;
-  page.strokes.forEach((s,i)=>{
-    if(!live.removed.has(i)&&intersectsStroke(s,live.last,to))live.removed.add(i);
-  });
+  live.eraser.step(live.last,to);
   live.last=to;
   if(live.removed.size!==had){
     ctx.clearRect(0,0,PAGE_WIDTH,PAGE_HEIGHT);
@@ -295,6 +296,7 @@ function eraseTo(to){
 function finishInk(cancel=false){
   if(!live)return;
   const p=activePage(), {stroke,removed}=live;
+  live.eraser?.close();
   live=undefined;
   cancelAnimationFrame(drawFrame);paintLive();
   if(cancel){if(removed)paint();return;}
@@ -324,7 +326,8 @@ canvas.addEventListener("pointerdown",e=>{
   canvas.setPointerCapture(e.pointerId);
   live={id:e.pointerId,touch:e.pointerType==="touch"};
   if(mode==="erase"){
-    live.removed=new Set();live.last=start;eraseTo(start);
+    live.eraser=startEraser(eraserKernel,activePage().strokes);
+    live.removed=live.eraser.removed;live.last=start;eraseTo(start);
   }else{
     live.stroke={color:$("color").value,points:[start],scale:prefs[preset()+"Width"]??1};
     if(mode==="marker")live.stroke.marker=true;

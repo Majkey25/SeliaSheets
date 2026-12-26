@@ -2,6 +2,11 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.13.1] - 2026-12-26
+
+* Android uses Blood to test dense pen strokes against the lasso and both eraser modes on ARM64. Other devices keep the Kotlin implementation.
+* The web eraser processes a page in WebAssembly and keeps the JavaScript fallback for browsers without support.
+
 ## [0.13.0] - 2026-12-26
 
 * Android reuses decoded handwriting for lasso and whole-stroke eraser gestures. Distant strokes skip exact segment checks.

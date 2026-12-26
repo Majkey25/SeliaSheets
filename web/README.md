@@ -4,12 +4,15 @@ Installable, offline-first student notebooks for modern browsers. [Open the web 
 
 ## Run or install
 
-For a local preview install the locked PDF renderer and copy the static runtime before starting the server:
+Install [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang and `wasm-ld` on your PATH. From the repository root, build the eraser and copy the PDF renderer before starting a local preview.
 
 ```sh
 npm ci --prefix web --ignore-scripts --omit=optional
+(cd web/eraser && blood build eraser --target wasm32-unknown --release --emit cdylib -o ../eraser.wasm)
 mkdir -p web/vendor
+cp app/src/main/assets/licenses/BLOOD-MIT.txt web/vendor/
 cp web/node_modules/pdfjs-dist/legacy/build/{pdf.mjs,pdf.worker.mjs} web/vendor/
+cp web/node_modules/pdfjs-dist/LICENSE web/vendor/
 ```
 
 From the repository root, run `python3 -m http.server 4173 --directory web` and open http://localhost:4173. Deploy the files unchanged to an HTTPS static host to install on another device; there is no server application. On iPhone/iPad open the URL in Safari and use **Share → Add to Home Screen**. The first successful load must happen online. Prefer a separate origin from unrelated applications: different paths on the same origin do not isolate IndexedDB.
@@ -24,6 +27,8 @@ From the repository root, run `python3 -m http.server 4173 --directory web` and 
 
 ## Verify
 
-`node --test web/*.test.mjs`
+`node --test web/*.test.mjs tools/test-eraser.mjs`
+
+The eraser uses a local WebAssembly module for dense pages and falls back to JavaScript on small pages or if the module fails. Tests compare both implementations on the same ink and simulate a failure mid-gesture.
 
 Manual smoke: create a notebook and a second page; type text; draw a stroke; reload; export a backup; import it and verify an independent copy. After first online launch verify page reload in airplane mode, then print the notebook and check text and ink in the Save PDF preview. Node 22+ is recommended for the model tests.

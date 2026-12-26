@@ -40,24 +40,32 @@ internal data class EraserGesture(val points: List<CanvasPoint>, val radius: Flo
 
 internal fun selectStrokes(lasso: List<CanvasPoint>, strokes: List<StrokePath>): Set<String> {
     if (lasso.size < 3) return emptySet()
-    val left = lasso.minOf(CanvasPoint::x)
-    val right = lasso.maxOf(CanvasPoint::x)
-    val top = lasso.minOf(CanvasPoint::y)
-    val bottom = lasso.maxOf(CanvasPoint::y)
+    val bounds = EraserBounds(lasso)
+    val geometry = StrokeGeometry(lasso)
     return buildSet {
         for (stroke in strokes) {
-            val majority = stroke.points.size / 2 + 1
-            var inside = 0
-            for ((index, point) in stroke.points.withIndex()) {
-                if (point.x in left..right && point.y in top..bottom && point.inside(lasso)) inside++
-                if (inside >= majority) {
-                    add(stroke.id)
-                    break
+            if (geometry.useNative(stroke.points.size)) {
+                if (!bounds.mayHit(stroke, 0f)) continue
+                val selected = geometry.query(stroke, 0f, lasso = true)
+                if (selected != null) {
+                    if (selected) add(stroke.id)
+                    continue
                 }
-                if (inside + stroke.points.lastIndex - index < majority) break
             }
+            if (stroke.hasMajorityInside(lasso, bounds)) add(stroke.id)
         }
     }
+}
+
+internal fun StrokePath.hasMajorityInside(lasso: List<CanvasPoint>, bounds: EraserBounds): Boolean {
+    val majority = points.size / 2 + 1
+    var inside = 0
+    for ((index, point) in points.withIndex()) {
+        if (bounds.contains(point) && point.inside(lasso)) inside++
+        if (inside >= majority) return true
+        if (inside + points.lastIndex - index < majority) return false
+    }
+    return false
 }
 
 internal fun hitStroke(point: CanvasPoint, radius: Float, stroke: StrokePath): Boolean {
@@ -78,6 +86,8 @@ internal class EraserBounds(points: List<CanvasPoint>) {
     private val right = points.maxOf(CanvasPoint::x)
     private val top = points.minOf(CanvasPoint::y)
     private val bottom = points.maxOf(CanvasPoint::y)
+
+    fun contains(point: CanvasPoint) = point.x in left..right && point.y in top..bottom
 
     fun mayHit(stroke: StrokePath, radius: Float): Boolean {
         var before = true

@@ -1,0 +1,66 @@
+namespace eraser
+
+// The web canvas uses double precision and varies the width by pen pressure.
+@derive(Copy)
+priv struct Point {
+    x: f64
+    y: f64
+}
+
+priv fn side(a: Point, b: Point, p: Point) -> f64 {
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+}
+
+priv fn distance(p: Point, a: Point, b: Point) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let squared = dx * dx + dy * dy
+    let length = if squared == 0.0 { 1.0 } else { squared }
+    let t = std.num.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / length, 0.0, 1.0)
+    let x = p.x - a.x - t * dx
+    let y = p.y - a.y - t * dy
+    x * x + y * y
+}
+
+priv fn hit(data: [f64], start: u64, end: u64, brush: f64, a: Point, b: Point, radius: f64) -> bool {
+    let c = Point { x: data[start], y: data[start + 1] }
+    let pressure = data[start + 2]
+    let i = start
+    while i < end {
+        let d = Point { x: data[i], y: data[i + 1] }
+        let next = data[i + 2]
+        let reach = radius + if brush < 0.0 { -brush * 15.0 } else { brush * (1.0 + 1.25 * (pressure + next)) }
+        if std.num.max(a.x, b.x) + reach >= std.num.min(c.x, d.x) &&
+            std.num.min(a.x, b.x) - reach <= std.num.max(c.x, d.x) &&
+            std.num.max(a.y, b.y) + reach >= std.num.min(c.y, d.y) &&
+            std.num.min(a.y, b.y) - reach <= std.num.max(c.y, d.y) {
+            if side(c, d, a) * side(c, d, b) < 0.0 && side(a, b, c) * side(a, b, d) < 0.0 { return true }
+            let limit = reach * reach
+            if distance(a, c, d) <= limit || distance(b, c, d) <= limit ||
+                distance(c, a, b) <= limit || distance(d, a, b) <= limit { return true }
+        }
+        pressure = next
+        c = d
+        i += 3
+    }
+    false
+}
+
+// One packed page per gesture. Each record starts with an end offset and signed brush scale.
+// The flag vector accumulates hits until pointer up, cancellation, or a switch to the JS fallback.
+@export("sweep")
+pub fn sweep(data: [f64], mut removed: [u8], x0: f64, y0: f64, x1: f64, y1: f64, radius: f64) -> i32 {
+    let a = Point { x: x0, y: y0 }
+    let b = Point { x: x1, y: y1 }
+    let cursor: u64 = 0
+    for flag in mut removed {
+        if cursor + 5 > data.len() { return 0 }
+        let end = data[cursor].to_u64()
+        if end > data.len() || end < cursor + 5 || (end - cursor - 2) % 3 != 0 { return 0 }
+        if flag == 0 && hit(data, cursor + 2, end, data[cursor + 1], a, b, radius) {
+            flag = 1
+        }
+        cursor = end
+    }
+    if cursor == data.len() { 1 } else { 0 }
+}

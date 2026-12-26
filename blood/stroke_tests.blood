@@ -1,0 +1,26 @@
+namespace seliaink
+
+test "one sample changes a tie to a majority across lasso mask boundaries" (seed: u64) {
+    let box: [f32; 8] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0]
+    let counts: [u64; 3] = [63, 64, 65]
+    for n in counts {
+        // Start the run at different samples. Seed zero leaves the deciding bit last.
+        let path: [f32; 130] = [1.0; 130]
+        for i in 0..n {
+            if i >= n / 2 { path[2 * ((i + seed % n) % n)] = 3.0 }
+        }
+        assert stroke_query(path[..2 * n], box, 0.0, true) == 1
+        path[2 * ((n - 1 + seed % n) % n)] = 1.0
+        assert stroke_query(path[..2 * n], box, 0.0, true) == 2
+    }
+}
+
+test "a repeated eraser sample preserves tangency, misses and fast crossings" {
+    let brush: [f32; 6] = [1.0, 0.0, 1.0, 0.0, 1.0, 4.0]
+    let path: [f32; 8] = [0.0, 2.0, 2.0, 2.0, 2.125, 2.0, 1.0, 5.0]
+    let mask: [u8; 4] = [9; 4]
+    assert erase_mask(path, brush, 1.0, mut mask) == 1
+    assert mask[0] == 1 && mask[1] == 1 && mask[2] == 0 && mask[3] == 1
+    assert stroke_query(path[..4], brush, 0.0, false) == 2
+    assert stroke_query(path[4..6], brush, 1.0, false) == 1
+}

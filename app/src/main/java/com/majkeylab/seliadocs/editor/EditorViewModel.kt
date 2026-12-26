@@ -718,19 +718,22 @@ internal class EditorViewModel(
                 EraserMode.STROKE -> {
                     withContext(Dispatchers.Default) {
                         val bounds = EraserBounds(points)
+                        val geometry = StrokeGeometry(points)
                         original.filterNot { stroke ->
                             val reach = radius + stroke.size / 2f
                             val path = pathOf(stroke)
-                            bounds.mayHit(path, reach) && hitStrokePath(points, reach, path)
+                            bounds.mayHit(path, reach) &&
+                                (geometry.query(path, reach, lasso = false) ?: hitStrokePath(points, reach, path))
                         }
                     }
                 }
                 EraserMode.SEGMENT -> {
                     withContext(Dispatchers.Default) {
+                        val geometry = StrokeGeometry(points)
                         original
                             .flatMap { stroke ->
                                 // Leave room for the round ends of the two remaining pieces.
-                                stroke.eraseSegments(points, radius + stroke.size / 2f) { UUID.randomUUID().toString() }
+                                stroke.eraseSegments(points, radius + stroke.size / 2f, geometry) { UUID.randomUUID().toString() }
                             }
                             .sortedWith(STROKE_ORDER)
                     }
