@@ -1,4 +1,4 @@
-# SeliaSheets
+# PenJot
 
 [![Android CI](https://github.com/Majkey25/SeliaSheets/actions/workflows/android.yml/badge.svg)](https://github.com/Majkey25/SeliaSheets/actions/workflows/android.yml)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
@@ -6,10 +6,10 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <p align="center">
-  <img src="branding/seliasheets-android-icon-preview.png" width="220" alt="SeliaSheets notebook and stylus icon">
+  <img src="branding/seliasheets-android-icon-preview.png" width="220" alt="PenJot notebook and stylus icon">
 </p>
 
-SeliaSheets is a private, offline-first Android notebook for students. It combines ordered paper pages, AndroidX Ink, full-page typing, chapters, imported PDFs, images, smart shapes, local arithmetic, and editable backups.
+PenJot is a private, offline-first Android notebook for students. It combines ordered paper pages, AndroidX Ink, full-page typing, chapters, imported PDFs, images, smart shapes, local arithmetic, and editable backups.
 
 [Open the web notebook on iPhone, iPad or desktop](https://majkey25.github.io/SeliaSheets/app/) · [Web privacy and storage](https://majkey25.github.io/SeliaSheets/privacy/#web)
 

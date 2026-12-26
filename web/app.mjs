@@ -100,7 +100,7 @@ function openDB(){
     const req=indexedDB.open(DB,1);
     req.onupgradeneeded=()=>req.result.createObjectStore("library");
     req.onsuccess=()=>resolve(req.result);
-    req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error("Close other SeliaSheets tabs and reload."));
+    req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error("Close other PenJot tabs and reload."));
   });
 }
 function readLocal(){
@@ -469,7 +469,7 @@ function download(blob,name){
 }
 $("backupBook").onclick=()=>{
   $("fileDialog").close();
-  try{download(makeNotebookBackup(library,bookId),"seliasheets-notebook.json");}
+  try{download(makeNotebookBackup(library,bookId),"penjot-notebook.json");}
   catch(e){status(e.message,true);}
 };
 $("backup").onclick=()=>{
@@ -479,7 +479,7 @@ $("backup").onclick=()=>{
 $("downloadAll").onclick=()=>{
   $("confirmBackup").close();
   $("fileDialog").close();
-  try{download(makeBackup(library),"seliasheets-web-backup.json");}
+  try{download(makeBackup(library),"penjot-web-backup.json");}
   catch(e){status(e.message,true);}
 };
 function setImporting(value){

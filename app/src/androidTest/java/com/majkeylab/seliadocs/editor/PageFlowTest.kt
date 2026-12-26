@@ -62,7 +62,7 @@ class PageFlowTest {
 
         if (usesSheet) pressBack()
         pressBack()
-        rule.onNodeWithText("SeliaSheets").assertIsDisplayed()
+        rule.onNodeWithText("PenJot").assertIsDisplayed()
     }
 
     private fun createNotebook(title: String) {

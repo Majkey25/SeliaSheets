@@ -2,7 +2,7 @@
 
 ## Main listing
 
-**App name:** SeliaSheets
+**App name:** PenJot
 
 **Default language:** English (United States)
 
@@ -10,7 +10,7 @@
 
 **Full description**
 
-SeliaSheets turns an Android tablet or phone into a private backpack of paper notebooks.
+PenJot turns an Android tablet or phone into a private backpack of paper notebooks.
 
 Start with an illustrated ruled, grid, dotted, or blank template. A live preview shows the cover, paper, and orientation before creation. Organize ordered pages into chapters, add page titles and bookmarks, and search page titles, chapter titles, typed text, and math.
 
@@ -31,7 +31,7 @@ Optional handwriting features require a Google language model downloaded through
 
 Notebook content, imported images, raw ink, and recognition results stay on your device unless you explicitly export them. Google ML Kit processes recognition on-device and collects technical SDK metadata, including device and app information, per-installation identifiers, and performance and usage metrics, for diagnostics and analytics. Network access supports Google model downloads and SDK diagnostics. See the privacy policy for details.
 
-SeliaSheets supports Android 10 and newer and adapts to phones and large tablet canvases.
+PenJot supports Android 10 and newer and adapts to phones and large tablet canvases.
 
 This is a beta release. Accounts, collaboration, and cloud sync are not included.
 
@@ -39,7 +39,7 @@ This is a beta release. Accounts, collaboration, and cloud sync are not included
 
 Replace the corresponding privacy and recognition paragraphs in an existing Czech listing with the following text. Keep its other feature descriptions unchanged. Do not claim that the app has no network permission or SDK telemetry, or that handwriting-to-text is unavailable.
 
-SeliaSheets nevyžaduje účet, neobsahuje reklamy a nesynchronizuje sešity do cloudu. Sešity ukládá do soukromého úložiště aplikace v zařízení. O exportu PDF rozhodujete vy.
+PenJot nevyžaduje účet, neobsahuje reklamy a nesynchronizuje sešity do cloudu. Sešity ukládá do soukromého úložiště aplikace v zařízení. O exportu PDF rozhodujete vy.
 
 Rozpoznávání textu v importovaných obrázcích je ve výchozím nastavení zapnuté a lze je vypnout v Nastavení. Používá přibalený model pro latinku, který pracuje přímo v zařízení.
 

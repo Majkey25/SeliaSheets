@@ -8,7 +8,7 @@ val releaseSigningPropertiesPath =
 val releaseSigningProperties =
     releaseSigningPropertiesPath?.let { path ->
         val propertiesFile = file(path)
-        require(propertiesFile.isFile) { "SeliaSheets signing properties file not found: $path" }
+        require(propertiesFile.isFile) { "PenJot signing properties file not found: $path" }
         Properties().apply { propertiesFile.inputStream().use(::load) }
     }
 
@@ -66,7 +66,7 @@ android {
             buildConfigField("boolean", "EXTERNAL_DONATIONS_ENABLED", (distributionChannel != "play").toString())
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            manifestPlaceholders["appLabel"] = "SeliaSheets Debug"
+            manifestPlaceholders["appLabel"] = "PenJot Debug"
         }
         release {
             isMinifyEnabled = true

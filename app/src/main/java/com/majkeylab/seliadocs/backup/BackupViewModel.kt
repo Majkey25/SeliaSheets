@@ -33,7 +33,7 @@ internal const val BACKUP_MIME_TYPE = "application/zip"
 
 internal fun backupFileName(date: LocalDate = LocalDate.now(), notebookTitle: String? = null): String {
     val name = notebookTitle?.take(48)?.replace(Regex("""[\\/:*?"<>|\p{Cc}]"""), "_")?.trim()
-    return "SeliaSheets-${name.orEmpty().ifBlank { "backup" }}-$date.seliasheets"
+    return "PenJot-${name.orEmpty().ifBlank { "backup" }}-$date.seliasheets"
 }
 
 internal data class BackupNotebookChoice(val id: String, val title: String, val pages: Int, val trashed: Boolean)

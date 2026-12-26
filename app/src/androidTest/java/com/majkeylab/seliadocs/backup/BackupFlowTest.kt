@@ -48,8 +48,8 @@ class BackupFlowTest {
 
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
         assertEquals(BACKUP_MIME_TYPE, intent.type)
-        assertEquals("SeliaSheets-backup-2026-08-25.seliasheets", intent.getStringExtra(Intent.EXTRA_TITLE))
-        assertEquals("SeliaSheets-Physics_1-2026-08-25.seliasheets", backupFileName(LocalDate.of(2026, 8, 25), "Physics/1"))
+        assertEquals("PenJot-backup-2026-08-25.seliasheets", intent.getStringExtra(Intent.EXTRA_TITLE))
+        assertEquals("PenJot-Physics_1-2026-08-25.seliasheets", backupFileName(LocalDate.of(2026, 8, 25), "Physics/1"))
     }
 
     @Test

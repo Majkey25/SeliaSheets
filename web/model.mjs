@@ -22,7 +22,7 @@ const uid = () => globalThis.crypto.randomUUID();
 export const createPage = (title = "") => ({id:uid(),title,text:"",pattern:"ruled",strokes:[]});
 export const createBook = title => ({id:uid(),title,pages:[createPage("Page 1")]});
 export const createLibrary = () => ({format:"seliasheets-web", version:1,books:[createBook("My notebook")]});
-const fail = () => { throw new Error("Unsupported or damaged SeliaSheets Web backup."); };
+const fail = () => { throw new Error("Unsupported or damaged PenJot Web backup."); };
 const boundedString = (v, max) => typeof v === "string" && v.length <= max;
 const real = (v,min,max) => Number.isFinite(v) && v >= min && v <= max;
 function validPdfImage(v) {

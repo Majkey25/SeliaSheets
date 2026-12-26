@@ -3,7 +3,7 @@
 ## App setup
 
 - Package: `com.majkeylab.seliadocs`
-- App name: `SeliaSheets`
+- App name: `PenJot`
 - Default language: English (United States)
 - App or game: App
 - Free or paid: Free

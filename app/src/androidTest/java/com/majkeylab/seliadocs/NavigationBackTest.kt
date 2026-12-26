@@ -36,9 +36,9 @@ class NavigationBackTest {
         pressBack()
 
         rule.waitUntil(timeoutMillis = 5_000) {
-            rule.onAllNodes(hasText("SeliaSheets")).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasText("PenJot")).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithText("SeliaSheets").assertIsDisplayed()
+        rule.onNodeWithText("PenJot").assertIsDisplayed()
     }
 
     @Test

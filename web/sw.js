@@ -1,4 +1,4 @@
-const cacheName = "seliasheets-web-v9";
+const cacheName = "seliasheets-web-v10-penjot";
 const shell = ["./","./index.html","./style.css","./app.mjs","./model.mjs","./eraser.mjs","./icons.mjs","./pdf-import.mjs","./vendor/pdf.mjs","./vendor/pdf.worker.mjs","./manifest.webmanifest","./icon.svg","./icon-180.png","./icon-192.png","./icon-512.png"];
 const wasm = "./eraser.wasm";
 const allowed = new Set([...shell, wasm].map(path => new URL(path, self.registration.scope).href));

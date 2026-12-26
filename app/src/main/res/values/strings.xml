@@ -7,7 +7,7 @@
     <string name="excerpt_source_missing">The source page is missing or in Trash. Your excerpt is still available.</string>
     <string name="excerpt_failed">Could not copy the excerpt. Try a smaller selection or another page.</string>
     <string name="please_wait">Please wait…</string>
-    <string name="app_name">SeliaSheets</string>
+    <string name="app_name">PenJot</string>
     <string name="new_notebook">New notebook</string>
     <string name="notebook_name">Notebook name</string>
     <string name="create">Create</string>
@@ -225,7 +225,7 @@
     <string name="autosave_details">Autosave is always enabled. Notebooks and imported images stay in private app storage.</string>
     <string name="storage_usage">Storage used: %1$s</string>
     <string name="version_name">Version %1$s</string>
-    <string name="offline_disclosure">SeliaSheets works without an account. Notes remain on this device unless you explicitly export them.</string>
+    <string name="offline_disclosure">PenJot works without an account. Notes remain on this device unless you explicitly export them.</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="source_code">Source code</string>
     <string name="third_party_notices">Built with Jetpack Compose, Room, DataStore, and AndroidX Ink. The original app code is licensed under MIT.</string>
@@ -263,7 +263,7 @@
     <string name="orientation_option">Orientation option: %1$s</string>
     <string name="backup_restore">Backup &amp; restore</string>
     <string name="backup_restore_summary">Move editable notebooks between devices</string>
-    <string name="backup_intro">Create one editable SeliaSheets backup with notebook covers, pages, ink, text, images, shapes, and math.</string>
+    <string name="backup_intro">Create one editable PenJot backup with notebook covers, pages, ink, text, images, shapes, and math.</string>
     <string name="backup_entire_library">Entire library</string>
     <string name="backup_library_count">%1$s · %2$s</string>
     <plurals name="backup_notebook_count">
@@ -283,13 +283,13 @@
     <string name="backup_notebook_too_large">This notebook exceeds the editable backup limit. Keep the original and export a PDF for reading.</string>
     <string name="backup_page_too_large">A page is too large to restore on this device. Spread its ink, text, or images across more pages.</string>
     <string name="restore_backup">Restore a backup</string>
-    <string name="restore_intro">SeliaSheets verifies file paths, checksums, size limits, and notebook relationships before changing local data.</string>
+    <string name="restore_intro">PenJot verifies file paths, checksums, size limits, and notebook relationships before changing local data.</string>
     <string name="merge_backup">Merge backup</string>
     <string name="merge_backup_hint">Keeps this library and adds the backup. Colliding IDs are remapped automatically.</string>
     <string name="replace_library">Replace library</string>
     <string name="replace_library_hint">Removes the current library only after the backup passes every validation check.</string>
     <string name="replace_library_title">Replace entire library?</string>
-    <string name="replace_library_message">The current notebooks will be replaced by the selected backup. SeliaSheets validates and creates a private rollback backup first.</string>
+    <string name="replace_library_message">The current notebooks will be replaced by the selected backup. PenJot validates and creates a private rollback backup first.</string>
     <string name="keep_existing_library">Keep existing library</string>
     <string name="element_selected">Object selected</string>
     <string name="duplicate_element">Duplicate</string>

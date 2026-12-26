@@ -1,4 +1,4 @@
-# SeliaSheets Web
+# PenJot Web
 
 Installable, offline-first student notebooks for modern browsers. [Open the web editor](https://majkey25.github.io/SeliaSheets/app/) or read [web privacy and storage](https://majkey25.github.io/SeliaSheets/privacy/#web). The Pages workflow deploys this directory under `app/` alongside the policy pages.
 

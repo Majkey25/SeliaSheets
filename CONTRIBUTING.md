@@ -1,4 +1,4 @@
-# Contributing to SeliaSheets
+# Contributing to PenJot
 
 Anyone can contribute code, tests, documentation and fixes. You do not need collaborator access.
 

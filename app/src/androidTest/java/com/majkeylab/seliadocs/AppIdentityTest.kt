@@ -23,6 +23,6 @@ class AppIdentityTest {
     fun debugLauncherLabelIsDistinctFromRelease() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
-        assertEquals("SeliaSheets Debug", context.applicationInfo.loadLabel(context.packageManager).toString())
+        assertEquals("PenJot Debug", context.applicationInfo.loadLabel(context.packageManager).toString())
     }
 }

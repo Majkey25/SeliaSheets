@@ -121,6 +121,8 @@ test("a full archive can replace only an empty starter when it would not fit",as
 
 test("existing backups and raster PDF pages remain editable across restore", async()=>{
   const before=createLibrary(),p=before.books[0].pages[0];
+  assert.equal(before.format,"seliasheets-web");
+  assert.equal(before.version,1);
   const old=await readBackup(makeBackup(before));assert.equal(old.books[0].pages[0].pdfImage,undefined);
   p.pdfImage="data:image/jpeg;base64,/9j/AA==";p.text="Annotation";
   assert.deepEqual(await readBackup(makeBackup(before)),before);

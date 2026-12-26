@@ -794,7 +794,7 @@ private fun EditorScreen(
             confirmButton = {
                 TextButton(enabled = inputEnabled, onClick = {
                     exportWordOpen = false
-                    val title = state.notebook?.title.orEmpty().ifBlank { "SeliaSheets notebook" }
+                    val title = state.notebook?.title.orEmpty()
                     wordExporter.launch("${safeFileName(title)}-text.docx")
                 }) { Text(stringResource(R.string.export_word_text)) }
             },
@@ -1003,7 +1003,7 @@ private fun EditorScreen(
         }
     }
     val onExport = {
-        val title = state.notebook?.title.orEmpty().ifBlank { "SeliaSheets notebook" }
+        val title = state.notebook?.title.orEmpty()
         pdfExporter.launch("${safeFileName(title)}.pdf")
     }
     var focused by rememberSaveable { mutableStateOf(false) }
@@ -2707,4 +2707,4 @@ private fun EditorTopBar(
 }
 
 private fun safeFileName(value: String): String =
-    value.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(100).ifBlank { "SeliaSheets notebook" }
+    value.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(100).ifBlank { "PenJot notebook" }

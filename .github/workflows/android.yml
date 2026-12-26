@@ -54,7 +54,7 @@ jobs:
           ./gradlew assembleRelease bundleRelease -PdistributionChannel=play --console=plain
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: SeliaSheets-ci-debug-apk
+          name: PenJot-ci-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -94,7 +94,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: SeliaSheets-api29-diagnostics
+          name: PenJot-api29-diagnostics
           if-no-files-found: warn
           path: |
             app/build/qa/primary-instrumentation/
@@ -156,7 +156,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: SeliaSheets-api37-diagnostics
+          name: PenJot-api37-diagnostics
           if-no-files-found: warn
           include-hidden-files: true
           path: |

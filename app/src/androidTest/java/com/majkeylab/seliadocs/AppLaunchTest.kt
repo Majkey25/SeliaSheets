@@ -15,6 +15,6 @@ class AppLaunchTest {
 
     @Test
     fun libraryTitleIsVisible() {
-        rule.onNodeWithText("SeliaSheets").assertIsDisplayed()
+        rule.onNodeWithText("PenJot").assertIsDisplayed()
     }
 }

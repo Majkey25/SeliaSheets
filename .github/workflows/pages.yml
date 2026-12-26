@@ -39,7 +39,7 @@ jobs:
         run: bash tools/test-web-eraser.sh
       - name: Install pinned browser PDF renderer
         run: npm ci --prefix web --ignore-scripts --omit=optional --no-audit
-      - name: Test SeliaSheets Web
+      - name: Test PenJot Web
         run: node --test web/*.test.mjs
       - name: Prepare policy pages and application artifact
         run: |
