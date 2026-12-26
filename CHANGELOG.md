@@ -2,6 +2,14 @@
 
 All notable changes to SeliaSheets are documented here.
 
+## [0.13.2] - 2026-12-26
+
+* Export a single notebook from the backup screen. Android now checks the memory needed for restore before writing the backup.
+* Short PDF exports render imported pages at up to twice the previous resolution in each direction.
+* The web editor cancels accidental multi-touch marks, retains pen pressure changes and redraws an eraser preview at most once per frame.
+* The web editor retries an interrupted save and protects unsaved work from further edits if storage remains unavailable. You can still export the notes.
+* Restore a full 200-notebook backup on a fresh browser. Printing reuses a single drawing surface and identifies unreadable images.
+
 ## [0.13.1] - 2026-12-26
 
 * Android uses Blood to test dense pen strokes against the lasso and both eraser modes on ARM64. Other devices keep the Kotlin implementation.

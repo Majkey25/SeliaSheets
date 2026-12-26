@@ -30,6 +30,18 @@ class BackupMemoryBudgetTest {
     }
 
     @Test
+    fun uuidStrokeIndexHitsThe128MiBHeapLimitBeforeTheRecordCap() {
+        val budget = BackupMemoryBudget(128L * 1024 * 1024)
+        val id = "a".repeat(36)
+        val stroke = BackupStroke(id, id, 0, "PRESSURE_PEN", 0, 1f, 0.1f, byteArrayOf())
+        repeat(63_550) { budget.record(stroke) } // 528 bytes each, with 32 bytes left.
+        assertEquals(33_554_400L, budget.indexBytes)
+        assertEquals("recordIndex", assertThrows(BackupFailure.LimitExceeded::class.java) {
+            budget.record(stroke)
+        }.field)
+    }
+
+    @Test
     fun manySmallRecordsCannotGrowTheIndexPastTheHeapBudget() {
         val budget = BackupMemoryBudget(64 * 1024)
         val stroke = BackupStroke("id", "page", 0, "PRESSURE_PEN", 0, 1f, 0.1f, byteArrayOf())

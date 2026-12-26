@@ -1,5 +1,5 @@
 import "./icons.mjs";
-import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,backupBudget,encodedSize} from "./model.mjs";
+import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,backupBudget,encodedSize} from "./model.mjs";
 import {loadEraser,startEraser} from "./eraser.mjs";
 let eraserKernel;
 loadEraser().then(kernel=>{eraserKernel=kernel;});
@@ -9,7 +9,7 @@ let importing=false;
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let db, library, bookId, pageId, mode="ink", live, drawFrame, saveTimer, saving=false,dirty=false, revision=0, storageBlocked=false;
 function status(message,error=false){
-  if(storageBlocked && !error) return;
+  if(storageBlocked)return;
   $("status").textContent=message;
   $("status").classList.toggle("error",error);
 }
@@ -146,8 +146,8 @@ async function save(){
     }
     if(!saveTimer)status("Saved locally");
   } catch(e) {
-    storageBlocked=true;
     status(e instanceof StaleRevision?e.message:"Could not save. Export a backup before closing.",true);
+    storageBlocked=true;
     $("workspace").inert=true;
     for(const id of ["renameBook","remove","restore"])$(id).disabled=true;
   } finally { saving=false; }
@@ -323,6 +323,7 @@ function finishInk(cancel=false){
   cancelAnimationFrame(drawFrame);paintLive();
   if(cancel){if(removed)paint();return;}
   if(stroke){
+    stroke.points=compactInk(stroke.points);
     if(!accountInk([stroke],true))return;
     p.strokes.push(stroke);
     drawStroke(ctx,stroke);
@@ -492,6 +493,7 @@ $("pdfFile").onchange=async event=>{
     status("Opening PDF locally…");
     const {importPdf}=await import("./pdf-import.mjs");
     const pages=await importPdf(file,(count,total)=>status("Importing PDF page "+count+" of "+total+"…"));
+    if(storageBlocked)return;
     if(book.pages.length+pages.length>300)throw new Error("This notebook already has too many pages.");
     finishInk();
     const original=book.pages.length;book.pages.push(...pages);

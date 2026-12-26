@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.majkeylab.seliadocs.BuildConfig
+import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.AssetStore
 import com.majkeylab.seliadocs.data.LibraryMutationGate
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
@@ -30,17 +31,24 @@ import kotlinx.coroutines.withContext
 
 internal const val BACKUP_MIME_TYPE = "application/zip"
 
-internal fun backupFileName(date: LocalDate = LocalDate.now()): String =
-    "SeliaSheets-backup-$date.seliasheets"
+internal fun backupFileName(date: LocalDate = LocalDate.now(), notebookTitle: String? = null): String {
+    val name = notebookTitle?.take(48)?.replace(Regex("""[\\/:*?"<>|\p{Cc}]"""), "_")?.trim()
+    return "SeliaSheets-${name.orEmpty().ifBlank { "backup" }}-$date.seliasheets"
+}
+
+internal data class BackupNotebookChoice(val id: String, val title: String, val pages: Int, val trashed: Boolean)
 
 internal data class BackupUiState(
-    val notebooks: Int = 0,
-    val pages: Int = 0,
+    val choices: List<BackupNotebookChoice> = emptyList(),
     val running: Boolean = false,
     val status: String? = null,
     val failed: Boolean = false,
+    val exportLimitMessage: Int? = null,
     val replacementGeneration: Long = 0,
-)
+) {
+    val notebooks get() = choices.size
+    val pages get() = choices.sumOf { it.pages }
+}
 
 internal class BackupViewModel @JvmOverloads constructor(
     application: Application,
@@ -53,7 +61,7 @@ internal class BackupViewModel @JvmOverloads constructor(
     private val assets = AssetStore(File(application.filesDir, "assets"))
     private val stagingRoot = File(application.filesDir, "restore-staging")
     private val pdfSandbox = PdfSandboxClient(application)
-    private val exporter = BackupExporter(repository, assets, BuildConfig.VERSION_NAME)
+    private val exporter = BackupExporter(repository, assets, BuildConfig.VERSION_NAME, stagingRoot = stagingRoot)
     private val importer =
         restoreImporter ?: BackupImporter(
             database = database,
@@ -100,13 +108,13 @@ internal class BackupViewModel @JvmOverloads constructor(
         }
     }
 
-    fun exportLibrary(uri: Uri) = runOperation("Creating backup…") {
+    fun export(uri: Uri, scope: BackupScope) = runOperation("Creating backup…", scope) {
         val application = getApplication<Application>()
         val summary =
             withContext(Dispatchers.IO) {
                 writeBackupToDestination(
                     cacheDir = application.cacheDir,
-                    export = { output -> exportUserLibrary(exporter) { output } },
+                    export = { output -> exportUserLibrary(exporter, scope) { output } },
                     openDestination = { resolver.openOutputStream(uri, "rwt") },
                     deleteDestination = {
                         check(DocumentsContract.deleteDocument(resolver, uri)) {
@@ -115,8 +123,11 @@ internal class BackupViewModel @JvmOverloads constructor(
                     },
                 )
             }
-        mutableState.update { it.copy(notebooks = summary.notebooks, pages = summary.pages) }
-        "Backup created · ${summary.notebooks} notebooks · ${summary.pages} pages"
+        application.getString(
+            R.string.backup_created,
+            application.resources.getQuantityString(R.plurals.backup_notebook_count, summary.notebooks, summary.notebooks),
+            application.resources.getQuantityString(R.plurals.backup_page_count, summary.pages, summary.pages),
+        )
     }
 
     fun restore(uri: Uri, mode: RestoreMode) = runOperation("Checking backup…") {
@@ -173,9 +184,9 @@ internal class BackupViewModel @JvmOverloads constructor(
         if (claimedReplacementGeneration == generation) claimedReplacementGeneration = null
     }
 
-    private fun runOperation(progress: String, operation: suspend () -> String) {
+    private fun runOperation(progress: String, exportScope: BackupScope? = null, operation: suspend () -> String) {
         if (mutableState.value.running) return
-        mutableState.update { it.copy(running = true, status = progress, failed = false) }
+        mutableState.update { it.copy(running = true, status = progress, failed = false, exportLimitMessage = null) }
         viewModelScope.launch {
             runCatching { operation() }
                 .onSuccess { message ->
@@ -183,19 +194,29 @@ internal class BackupViewModel @JvmOverloads constructor(
                 }
                 .onFailure { failure ->
                     mutableState.update {
-                        it.copy(running = false, status = failureMessage(failure), failed = true)
+                        if (exportScope != null && failure is BackupFailure.LimitExceeded) {
+                            val message = when {
+                                failure.field == "pageContent" -> R.string.backup_page_too_large
+                                exportScope == BackupScope.Library && it.notebooks > 1 -> R.string.backup_library_too_large
+                                else -> R.string.backup_notebook_too_large
+                            }
+                            it.copy(running = false, status = null, failed = true, exportLimitMessage = message)
+                        } else {
+                            it.copy(running = false, status = failureMessage(failure), failed = true)
+                        }
                     }
                 }
         }
     }
 
     private suspend fun refreshCountsNow() {
-        val counts =
+        val choices =
             withContext(Dispatchers.IO) {
-                val notebooks = repository.getAllNotebooks()
-                notebooks.size to notebooks.sumOf { repository.getPages(it.id).size }
+                repository.getAllNotebooks().map {
+                    BackupNotebookChoice(it.id, it.title.take(120), repository.getPages(it.id).size, it.trashedAt != null)
+                }
             }
-        mutableState.update { it.copy(notebooks = counts.first, pages = counts.second) }
+        mutableState.update { it.copy(choices = choices) }
     }
 
     private suspend fun publishReplacement() {
@@ -225,9 +246,10 @@ internal class BackupViewModel @JvmOverloads constructor(
 
 internal suspend fun exportUserLibrary(
     exporter: BackupExporter,
+    scope: BackupScope = BackupScope.Library,
     outputFactory: () -> OutputStream,
 ): BackupSummary =
-    LibraryMutationGate.withLock { exporter.export(BackupScope.Library, outputFactory) }
+    LibraryMutationGate.withLock { exporter.export(scope, outputFactory) }
 
 internal suspend fun cleanupAbandonedRestores(stagingRoot: File) {
     LibraryMutationGate.withLock {

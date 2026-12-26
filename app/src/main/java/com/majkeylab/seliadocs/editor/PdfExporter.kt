@@ -28,6 +28,7 @@ import com.majkeylab.seliadocs.data.PAGE_TEXT_TOP
 import com.majkeylab.seliadocs.data.PdfSourceEntity
 import com.majkeylab.seliadocs.data.pageTextLayout
 import com.majkeylab.seliadocs.pdf.fitPdfRenderSize
+import com.majkeylab.seliadocs.pdf.PdfRenderSize
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -43,6 +44,14 @@ private const val EXPORT_PIXELS_PER_POINT = 2f
 private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
 // PdfDocument holds every drawn photo until the file is written. This keeps them within 256 MB together.
 private const val MAX_DOCUMENT_IMAGE_PIXELS = 64L * 1_024 * 1_024
+
+// Keep the original resolution for very long documents. Only spend spare pixels on a sharper background.
+internal fun exportPdfBackgroundSize(width: Int, height: Int, imageCount: Int): PdfRenderSize {
+    val base = fitPdfRenderSize(width, height)
+    val target = fitPdfRenderSize(base.width * 2, base.height * 2)
+    val share = MAX_DOCUMENT_IMAGE_PIXELS / imageCount.coerceAtLeast(1)
+    return if (target.width.toLong() * target.height <= share) target else base
+}
 
 /** Shares the photo budget of a document, but never drops below one pixel per page unit. */
 internal fun exportImagePixels(imageCount: Int, widthPoints: Float, heightPoints: Float): Long =
@@ -152,7 +161,8 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val strokesByPage = content.strokes.groupBy { it.pageId }
         val elementsByPage = content.elements.groupBy { it.pageId }
         val blocksByPage = content.blocks.groupBy { it.pageId }
-        val imageCount = content.elements.count { it.kind == ElementKind.IMAGE.name }
+        val imageCount = content.elements.count { it.kind == ElementKind.IMAGE.name } +
+            content.pages.count { it.pdfSourceId != null }
         val document = PdfDocument()
         var documentFailure: Throwable? = null
         try {
@@ -171,7 +181,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                 try {
                     background =
                         page.pdfSourceId?.let(pdfSources::get)?.let { source ->
-                            val size = fitPdfRenderSize(page.widthPoints, page.heightPoints)
+                            val size = exportPdfBackgroundSize(page.widthPoints, page.heightPoints, imageCount)
                             renderPdfPage(source, page, size.width, size.height)
                         }
                     currentCoroutineContext().ensureActive()

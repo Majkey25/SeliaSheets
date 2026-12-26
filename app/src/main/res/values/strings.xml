@@ -276,6 +276,11 @@
     </plurals>
     <string name="backup_export_hint">Saved as a .seliasheets file. Choose any folder or cloud provider available on this device.</string>
     <string name="export_library">Export library</string>
+    <string name="export_one_notebook">Export one notebook</string>
+    <string name="backup_created">Backup created · %1$s · %2$s</string>
+    <string name="backup_library_too_large">This library is too large to restore on this device. Export one notebook at a time.</string>
+    <string name="backup_notebook_too_large">This notebook is too large to restore on this device. Split it into smaller notebooks and try again.</string>
+    <string name="backup_page_too_large">A page is too large to restore on this device. Spread its ink, text, or images across more pages.</string>
     <string name="restore_backup">Restore a backup</string>
     <string name="restore_intro">SeliaSheets verifies file paths, checksums, size limits, and notebook relationships before changing local data.</string>
     <string name="merge_backup">Merge backup</string>

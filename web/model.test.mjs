@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+
+test("ink compaction retains taps, pressure transitions, corners and reversals",()=>{
+  const points=[[0,0,.4],[1,0,.5],[2,0,.4],[1,0,.4],[1,2,.4]];
+  for(const sample of [points,points.slice(0,1),points.slice(0,2)])assert.deepEqual(compactInk(sample),sample);
+  const trace=Array.from({length:2400},(_,i)=>[i/3,120+30*Math.sin(i/50),.55]);
+  const result=compactInk(trace);
+  assert.ok(result.length<trace.length/4);
+  assert.equal(result[0],trace[0]);
+  assert.equal(result.at(-1),trace.at(-1));
+  let i=1;
+  for(const [x,y] of trace){
+    while(result[i][0]<x)i++;
+    const [a,b]=result[i-1],[c,d]=result[i];
+    assert.ok(Math.abs((x-a)*(d-b)-(y-b)*(c-a))/Math.hypot(c-a,d-b)<=.100001);
+  }
+});
 
 test("an editable copy includes only the selected book, even when titles match",async()=>{
   const library=createLibrary(),first=library.books[0],second=createBook(first.title);

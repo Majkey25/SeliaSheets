@@ -18,6 +18,19 @@ import org.junit.Test
 
 class PdfExportImageSampleTest {
     @Test
+    fun pdfBackgroundsUseAvailableResolutionWithoutUpscalingLongDocuments() {
+        val a4 = exportPdfBackgroundSize(595, 842, 4)
+        assertEquals(1_190, a4.width)
+        assertEquals(1_684, a4.height)
+        val longBook = exportPdfBackgroundSize(595, 842, 300)
+        assertEquals(595, longBook.width)
+        assertEquals(842, longBook.height)
+        val large = exportPdfBackgroundSize(14_400, 7_200, 1)
+        assertEquals(4_096, large.width)
+        assertEquals(2_048, large.height)
+    }
+
+    @Test
     fun captureImageBudgetIsFourMegapixelsWithoutChangingDefaultExport() {
         assertEquals(2, imageSampleSize(4_096, 4_096, 4_096, 4_096, maxPixels = 4L * 1_024 * 1_024))
         assertEquals(1, imageSampleSize(4_096, 4_096, 4_096, 4_096))

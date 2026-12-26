@@ -49,6 +49,36 @@ class BackupFlowTest {
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
         assertEquals(BACKUP_MIME_TYPE, intent.type)
         assertEquals("SeliaSheets-backup-2026-08-25.seliasheets", intent.getStringExtra(Intent.EXTRA_TITLE))
+        assertEquals("SeliaSheets-Physics_1-2026-08-25.seliasheets", backupFileName(LocalDate.of(2026, 8, 25), "Physics/1"))
+    }
+
+    @Test
+    fun oversizedLibraryOffersIndividualNotebooksAndKeepsLibraryCounts() {
+        rule.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    BackupScreen(
+                        state = BackupUiState(
+                            choices = listOf(
+                                BackupNotebookChoice("a", "Physics", 2, false),
+                                BackupNotebookChoice("b", "History", 1, true),
+                            ),
+                            failed = true,
+                            exportLimitMessage = com.majkeylab.seliadocs.R.string.backup_library_too_large,
+                        ),
+                        onClose = {},
+                        onExport = { _, _ -> error("Cancel must not export") },
+                        onRestore = { _, _ -> },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Export one notebook").performScrollTo().performClick()
+        rule.onNodeWithText("Physics").assertIsDisplayed()
+        rule.onNodeWithText("History").assertIsDisplayed()
+        rule.onNodeWithText("Trash · 1 page").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("2 notebooks · 3 pages").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -56,7 +86,7 @@ class BackupFlowTest {
         openBackupScreen()
 
         rule.onNodeWithText("Export library").assertIsDisplayed()
-        rule.onNodeWithText("Merge backup").assertIsDisplayed()
+        rule.onNodeWithText("Merge backup").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Replace library").performScrollTo().performClick()
 
         rule.onNodeWithText("Replace entire library?").assertIsDisplayed()
@@ -158,7 +188,7 @@ class BackupFlowTest {
                     BackupScreen(
                         state = BackupUiState(running = true),
                         onClose = {},
-                        onExport = {},
+                        onExport = { _, _ -> },
                         onRestore = { _, _ -> },
                     )
                 }

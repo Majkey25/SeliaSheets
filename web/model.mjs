@@ -116,6 +116,28 @@ export function drawStroke(ctx,{color,points,scale=1,marker=false}) {
   } finally { if (marker) ctx.globalAlpha=1; }
 }
 
+// A short window keeps work linear even on long scribbles. Fit against the original
+// samples so successive reductions cannot accumulate error or erase a pressure change.
+export function compactInk(points) {
+  if(points.length<3)return points;
+  const kept=[points[0]];
+  let start=0;
+  for(let end=2;end<points.length;end++){
+    const a=points[start], b=points[end];
+    let fits=end-start<=32 && a[2]===b[2] && a[2]===points[end-1][2];
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    let projection=0;
+    for(let i=start+1;fits && i<end;i++){
+      const p=points[i],next=(p[0]-a[0])*dx+(p[1]-a[1])*dy;
+      fits=next>=projection && next<=dx*dx+dy*dy && distanceSq(p,a,b)<=0.01;
+      projection=next;
+    }
+    if(!fits){start=end-1;kept.push(points[start]);}
+  }
+  kept.push(points.at(-1));
+  return kept;
+}
+
 function distanceSq([x,y],[a,b],[c,d]) {
   const dx=c-a,dy=d-b;
   const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)));

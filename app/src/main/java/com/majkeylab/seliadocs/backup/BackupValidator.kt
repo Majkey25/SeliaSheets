@@ -3,7 +3,6 @@ package com.majkeylab.seliadocs.backup
 import android.graphics.BitmapFactory
 import android.util.JsonReader
 import android.util.JsonToken
-import androidx.ink.storage.decode
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
 import com.majkeylab.seliadocs.data.ElementKind
@@ -15,7 +14,6 @@ import com.majkeylab.seliadocs.editor.IMAGE_MIME_EXTENSIONS
 import com.majkeylab.seliadocs.editor.validateStillImageDecode
 import com.majkeylab.seliadocs.pdf.PdfDocumentInfo
 import java.io.BufferedInputStream
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -37,6 +35,16 @@ import kotlin.math.sin
 
 internal const val MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024L
 internal const val MAX_BACKUP_CHECKSUMS_BYTES = 1024 * 1024L
+
+internal fun restoreDirectory(root: File, id: String): File = File(root, "restore-$id")
+
+internal fun BackupStroke.decodeForRestore(memory: BackupMemoryBudget): StrokeInputBatch {
+    val batch = runCatching { InkCodec.decodeInputs(inputs) }
+        .getOrElse { throw BackupFailure.InvalidRelationship("strokeData:$id") }
+    if (batch.size == 0) throw BackupFailure.InvalidRelationship("strokeData:$id")
+    memory.stroke(pageId, inputs.size, batch.size)
+    return batch
+}
 
 internal data class BackupIndex(
     val notebookIds: Set<String>,
@@ -121,7 +129,7 @@ internal class BackupValidator(
         if ((!stagingRoot.isDirectory && !stagingRoot.mkdirs()) || !stagingRoot.canWrite()) {
             throw BackupFailure.Malformed()
         }
-        val directory = File(stagingRoot, "restore-${idFactory()}")
+        val directory = restoreDirectory(stagingRoot, idFactory())
         if (directory.exists() || !directory.mkdir()) throw BackupFailure.Malformed()
         return directory
     }
@@ -132,7 +140,7 @@ internal class BackupValidator(
         val destinations = mutableSetOf<String>()
         var totalBytes = 0L
         var entryCount = 0
-        var entryIndexBytes = 0L
+        val memory = BackupMemoryBudget(heapBytes)
         val totalLimit = maxExtractedBytes()
         ZipInputStream(BufferedInputStream(NonClosingInputStream(input))).use { zip ->
             while (true) {
@@ -148,10 +156,7 @@ internal class BackupValidator(
                     } ?: break
                 entryCount++
                 if (entryCount > MAX_ENTRIES) throw BackupFailure.LimitExceeded("entryCount")
-                entryIndexBytes = checkedAdd(
-                    entryIndexBytes, 1024L + (entry.name.length + directory.path.length) * 8L,
-                    heapBytes / 4, "entryIndex",
-                )
+                memory.entry(entry.name, directory.path.length)
                 val destination = resolveEntry(directory, entry.name)
                 if (!destinations.add(destination.path)) {
                     throw BackupFailure.DuplicateEntry(entry.name)
@@ -495,11 +500,7 @@ internal class BackupValidator(
     }
 
     private fun validateStroke(record: BackupStroke, memory: BackupMemoryBudget) {
-        val inputs = runCatching {
-            ByteArrayInputStream(record.inputs).use { StrokeInputBatch.decode(it) }
-        }.getOrElse { throw BackupFailure.InvalidRelationship("strokeData:${record.id}") }
-        if (inputs.size == 0) throw BackupFailure.InvalidRelationship("strokeData:${record.id}")
-        memory.stroke(record.pageId, record.inputs.size, inputs.size)
+        val inputs = record.decodeForRestore(memory)
         runCatching {
             Stroke(InkCodec.createBrush(BrushKind.valueOf(record.brushKind), record.colorArgb, record.size, record.epsilon), inputs)
         }.getOrElse { throw BackupFailure.InvalidRelationship("strokeData:${record.id}") }
@@ -531,28 +532,6 @@ internal class BackupValidator(
         ) {
             throw BackupFailure.InvalidRelationship("elementBounds:${record.id}")
         }
-    }
-
-    private fun validateImageAsset(assetId: String, file: File): Long {
-        if (file.length() !in 1..MAX_IMAGE_BYTES) throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        if (
-            bounds.outMimeType?.lowercase() !in IMAGE_MIME_EXTENSIONS.keys ||
-            bounds.outWidth !in 1..MAX_IMAGE_DIMENSION ||
-            bounds.outHeight !in 1..MAX_IMAGE_DIMENSION ||
-            bounds.outWidth.toLong() * bounds.outHeight * 4 > MAX_IMAGE_BYTES
-        ) {
-            throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
-        }
-        var sample = 1
-        while (bounds.outWidth / sample > 2_048 || bounds.outHeight / sample > 2_048) sample *= 2
-        try {
-            validateStillImageDecode(file, sample)
-        } catch (_: Exception) {
-            throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
-        }
-        return ((bounds.outWidth + sample - 1) / sample).toLong() * ((bounds.outHeight + sample - 1) / sample)
     }
 
     private suspend fun validatePdfAsset(source: BackupPdfSource, file: File) {
@@ -630,8 +609,6 @@ internal class BackupValidator(
         const val COPY_BUFFER_SIZE = 64 * 1024
         const val MAX_ENTRIES = 100_000
         const val MAX_ENTRY_NAME_CHARS = 1024
-        const val MAX_IMAGE_DIMENSION = 16_384
-        const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
         const val MAX_PDF_BYTES = 256L * 1024 * 1024
         const val GEOMETRY_EPSILON = 0.01f
         const val LINE_TOUCH_THICKNESS = 24f
@@ -643,4 +620,29 @@ internal class BackupValidator(
         val ASSET_ID = Regex("[A-Za-z0-9._-]+")
         val SHA_256 = Regex("[0-9a-fA-F]{64}")
     }
+}
+
+private const val MAX_IMAGE_DIMENSION = 16_384
+private const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
+
+internal fun validateImageAsset(assetId: String, file: File): Long {
+    if (file.length() !in 1..MAX_IMAGE_BYTES) throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (
+        bounds.outMimeType?.lowercase() !in IMAGE_MIME_EXTENSIONS.keys ||
+        bounds.outWidth !in 1..MAX_IMAGE_DIMENSION ||
+        bounds.outHeight !in 1..MAX_IMAGE_DIMENSION ||
+        bounds.outWidth.toLong() * bounds.outHeight * 4 > MAX_IMAGE_BYTES
+    ) {
+        throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
+    }
+    var sample = 1
+    while (bounds.outWidth / sample > 2_048 || bounds.outHeight / sample > 2_048) sample *= 2
+    try {
+        validateStillImageDecode(file, sample)
+    } catch (_: Exception) {
+        throw BackupFailure.InvalidRelationship("imageAsset:$assetId")
+    }
+    return ((bounds.outWidth + sample - 1) / sample).toLong() * ((bounds.outHeight + sample - 1) / sample)
 }

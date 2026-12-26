@@ -24,6 +24,7 @@ import com.majkeylab.seliadocs.pdf.PdfSandboxClient
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +77,8 @@ class PdfMarkupExportPixelTest {
             val sandbox = PdfSandboxClient(context)
             output.outputStream().use { stream ->
                 PdfExporter(assets).write(content, stream) { pdf, renderedPage, width, height ->
+                    assertEquals(1_200, width)
+                    assertEquals(1_600, height)
                     sandbox.renderPage(assets.requireFile(pdf.assetId), requireNotNull(renderedPage.pdfPageIndex), width, height)
                 }
             }

@@ -17,9 +17,12 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
@@ -30,20 +33,21 @@ internal class BackupExporter(
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxRecords: Int = MAX_BACKUP_RECORDS,
     private val maxChecksumBytes: Long = MAX_BACKUP_CHECKSUMS_BYTES,
+    private val heapBytes: Long = Runtime.getRuntime().maxMemory(),
+    private val stagingRoot: File? = null,
 ) {
     suspend fun export(scope: BackupScope, output: OutputStream): BackupSummary =
-        withContext(Dispatchers.IO) {
-            val plan = createPlan(scope)
-            validateChecksumMetadata(plan)
-            writePlan(plan, output)
-        }
+        withContext(Dispatchers.IO) { writePlan(createPlan(scope), output) }
 
     suspend fun export(scope: BackupScope, outputFactory: () -> OutputStream): BackupSummary =
         withContext(Dispatchers.IO) {
             val plan = createPlan(scope)
-            validateChecksumMetadata(plan)
             outputFactory().use { output -> writePlan(plan, output) }
         }
+
+    // Replacement streams a private snapshot even if the old library has outgrown the restore heap.
+    suspend fun exportRollback(output: OutputStream): BackupSummary =
+        withContext(Dispatchers.IO) { writePlan(createPlan(BackupScope.Library, rollback = true), output) }
 
     private suspend fun writePlan(plan: ExportPlan, output: OutputStream): BackupSummary {
         val counting = CountingOutputStream(output)
@@ -55,26 +59,22 @@ internal class BackupExporter(
             zip.writeHashedEntry(RECORDS_ENTRY) { entry ->
                 val writer = OutputStreamWriter(entry, Charsets.UTF_8)
                 plan.notebookIds.forEach { notebookId ->
-                    val content = loadNotebook(notebookId)
-                    BackupJson.writeRecord(writer, content.notebook.toBackup())
-                    content.chapters.forEach { BackupJson.writeRecord(writer, it.toBackup()) }
-                    content.pdfSources.forEach { source ->
-                        BackupJson.writeRecord(writer, source.toBackup())
-                        written.assetIds += source.assetId
-                    }
-                    content.pages.forEach { BackupJson.writeRecord(writer, it.toBackup()) }
-                    content.strokes.forEach { BackupJson.writeRecord(writer, it.toBackup()) }
-                    content.elements.forEach { element ->
-                        BackupJson.writeRecord(writer, element.toBackup())
-                        element.assetId?.let(written.assetIds::add)
-                        if (element.annotationRects != null) written.annotationFeatures += "pdf-markup"
-                        if (element.sourcePageId != null) written.annotationFeatures += "source-links"
-                        if (element.kind == "SHAPE" && (element.colorArgb != null || element.strokeWidth != null)) {
-                            written.annotationFeatures += "shape-style"
+                    loadNotebook(notebookId).forEachBackupRecord { record ->
+                        BackupJson.writeRecord(writer, record)
+                        when (record) {
+                            is BackupPage -> written.pages++
+                            is BackupPdfSource -> written.assetIds += record.assetId
+                            is BackupElement -> {
+                                record.assetId?.let(written.assetIds::add)
+                                if (record.annotationRects != null) written.annotationFeatures += "pdf-markup"
+                                if (record.sourcePageId != null) written.annotationFeatures += "source-links"
+                                if (record.kind == "SHAPE" && (record.colorArgb != null || record.strokeWidth != null)) {
+                                    written.annotationFeatures += "shape-style"
+                                }
+                            }
+                            else -> Unit
                         }
                     }
-                    content.blocks.forEach { BackupJson.writeRecord(writer, it.toBackup()) }
-                    written.pages += content.pages.size
                 }
                 writer.flush()
             }
@@ -121,7 +121,17 @@ internal class BackupExporter(
         )
     }
 
-    private suspend fun createPlan(scope: BackupScope): ExportPlan {
+    private inline fun NotebookContent.forEachBackupRecord(consume: (BackupRecord) -> Unit) {
+        consume(notebook.toBackup())
+        chapters.forEach { consume(it.toBackup()) }
+        pdfSources.forEach { consume(it.toBackup()) }
+        pages.forEach { consume(it.toBackup()) }
+        strokes.forEach { consume(it.toBackup()) }
+        elements.forEach { consume(it.toBackup()) }
+        blocks.forEach { consume(it.toBackup()) }
+    }
+
+    private suspend fun createPlan(scope: BackupScope, rollback: Boolean = false): ExportPlan {
         val notebooks = repository.getAllNotebooks()
         val available = notebooks.associateBy(NotebookEntity::id)
         val notebookIds =
@@ -142,35 +152,49 @@ internal class BackupExporter(
         var hasBlocks = false
         var hasChapters = false
         var hasPdfSources = false
-        var recordCount = notebookIds.size.toLong()
-        if (recordCount > maxRecords) throw BackupFailure.LimitExceeded("recordCount")
-        val assetIds = linkedSetOf<String>()
-        notebookIds.forEach { notebookId ->
-            val content = loadNotebook(notebookId)
-            recordCount +=
-                content.chapters.size.toLong() +
-                    content.pdfSources.size +
-                    content.pages.size +
-                    content.strokes.size +
-                    content.elements.size +
-                    content.blocks.size
-            if (recordCount > maxRecords) throw BackupFailure.LimitExceeded("recordCount")
-            pageCount += content.pages.size
-            hasBlocks = hasBlocks || content.blocks.isNotEmpty()
-            hasChapters = hasChapters || content.chapters.isNotEmpty()
-            hasPdfSources = hasPdfSources || content.pdfSources.isNotEmpty()
-            content.elements.mapNotNullTo(assetIds, ElementEntity::assetId)
-            content.pdfSources.mapTo(assetIds, PdfSourceEntity::assetId)
+        var recordCount = 0
+        val memory = if (rollback) null else BackupMemoryBudget(heapBytes)
+        // Without a known restore location, reserve the full Android path limit for each entry.
+        val directoryLength = stagingRoot?.let { restoreDirectory(it, UUID(0, 0).toString()).path.length } ?: 4096
+        memory?.entry(RECORDS_ENTRY, directoryLength)
+        memory?.entry(MANIFEST_ENTRY, directoryLength)
+        memory?.entry(CHECKSUMS_ENTRY, directoryLength)
+        val assetFiles = linkedMapOf<String, File>()
+        val imagePixels = mutableMapOf<String, Long>()
+        fun assetFile(id: String): File = assetFiles.getOrPut(id) {
+            memory?.entry("assets/$id", directoryLength)
+            try {
+                assets.requireFile(id)
+            } catch (_: Exception) {
+                throw BackupExportFailure.MissingAsset(id)
+            }
         }
-        val assetFiles =
-            assetIds.associateWith { id ->
-                try {
-                    assets.requireFile(id)
-                } catch (_: Exception) {
-                    throw BackupExportFailure.MissingAsset(id)
+        notebookIds.forEach { notebookId ->
+            loadNotebook(notebookId).forEachBackupRecord { record ->
+                currentCoroutineContext().ensureActive()
+                if (++recordCount > maxRecords) throw BackupFailure.LimitExceeded("recordCount")
+                memory?.record(record)
+                when (record) {
+                    is BackupNotebook -> Unit
+                    is BackupPage -> pageCount++
+                    is BackupChapter -> hasChapters = true
+                    is BackupBlock -> hasBlocks = true
+                    is BackupPdfSource -> {
+                        hasPdfSources = true
+                        assetFile(record.assetId)
+                    }
+                    is BackupStroke -> memory?.let { record.decodeForRestore(it) }
+                    is BackupElement -> record.assetId?.let { id ->
+                        val file = assetFile(id)
+                        if (memory != null && record.kind == "IMAGE") {
+                            memory.image(record.pageId, imagePixels.getOrPut(id) { validateImageAsset(id, file) })
+                        }
+                    }
                 }
             }
+        }
         return ExportPlan(notebookIds, pageCount, assetFiles, hasBlocks, hasChapters, hasPdfSources)
+            .also(::validateChecksumMetadata)
     }
 
     private suspend fun loadNotebook(id: String): NotebookContent =

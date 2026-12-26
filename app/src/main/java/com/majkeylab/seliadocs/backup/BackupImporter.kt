@@ -161,7 +161,7 @@ internal class BackupImporter(
                 }
             }
             bounded.buffered().use { output ->
-                BackupExporter(repository, assets, appVersion).export(BackupScope.Library, output)
+                BackupExporter(repository, assets, appVersion).exportRollback(output)
             }
             return file
         } catch (failure: Exception) {

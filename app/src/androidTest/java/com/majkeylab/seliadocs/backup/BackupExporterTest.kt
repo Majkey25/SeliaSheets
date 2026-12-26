@@ -267,6 +267,57 @@ class BackupExporterTest {
     }
 
     @Test
+    fun exportAndRestoreShareTheExactIndexBudgetAcrossNotebooks() = runTest {
+        val source = SeliaDocsRepository(database) // Real 36-character IDs.
+        val ink = validTestStrokePayload()
+        val books = List(2) { source.createNotebook(request("Book $it")) }
+        for (book in books) {
+            source.addPage(book)
+            for (page in source.getPages(book)) repeat(12) { source.addStroke(page.id, ink) }
+        }
+        // Two notebooks, four pages and 48 strokes. Spreading ink keeps each page below its own limit.
+        val indexBytes = 2 * 1096L + 4 * 1168L + 48 * 528L
+        val heap = indexBytes * 4
+        val staging = File(assetRoot, "stage")
+        fun exporterAt(bytes: Long) = BackupExporter(source, assets, "test", heapBytes = bytes, stagingRoot = staging)
+        fun validatorAt(bytes: Long) = BackupValidator(staging, { error("Unexpected PDF") }, heapBytes = bytes)
+        val output = ByteArrayOutputStream()
+        exportUserLibrary(exporterAt(heap)) { output }
+        val archive = output.toByteArray()
+        validatorAt(heap).validate(archive.inputStream()).use { assertEquals(indexBytes, it.index.indexBytes) }
+
+        val smaller = exporterAt(heap - 1)
+        val failure = runCatching { exportUserLibrary(smaller) { error("Destination opened") } }.exceptionOrNull()
+        assertTrue(failure is BackupFailure.LimitExceeded && failure.field == "recordIndex")
+        val rejected = runCatching { validatorAt(heap - 1).validate(archive.inputStream()).close() }.exceptionOrNull()
+        assertTrue(rejected is BackupFailure.LimitExceeded && rejected.field == "recordIndex")
+
+        val single = ByteArrayOutputStream()
+        exportUserLibrary(smaller, BackupScope.Notebook(books.first())) { single }
+        validatorAt(heap - 1).validate(single.toByteArray().inputStream()).use {
+            assertEquals(setOf(books.first()), it.index.notebookIds)
+        }
+        val rollback = ByteArrayOutputStream()
+        assertEquals(2, smaller.exportRollback(rollback).notebooks)
+        val importer = BackupImporter(database, source, assets, validatorAt(heap), staging, "test")
+        assertEquals(2, importer.restore(archive.inputStream(), RestoreMode.REPLACE).notebooks)
+        assertEquals(48, books.sumOf { source.loadNotebook(it).strokes.size })
+    }
+
+    @Test
+    fun densePageIsRejectedBeforeWritingEvenForASingleNotebook() = runTest {
+        val notebook = repository.createNotebook(request("Dense page"))
+        val page = repository.getPages(notebook).single()
+        val ink = validTestStrokePayload()
+        repeat(10) { repository.addStroke(page.id, ink) }
+        val output = ByteArrayOutputStream()
+        val limited = BackupExporter(repository, assets, "test", heapBytes = 64 * 1024, stagingRoot = assetRoot)
+        val failure = runCatching { limited.export(BackupScope.Selected(setOf(notebook)), output) }.exceptionOrNull()
+        assertTrue(failure is BackupFailure.LimitExceeded && failure.field == "pageContent")
+        assertEquals(0, output.size())
+    }
+
+    @Test
     fun recordLimitFailsBeforeOpeningDestination() = runTest {
         createEightRecordNotebook()
         val limitedExporter =
