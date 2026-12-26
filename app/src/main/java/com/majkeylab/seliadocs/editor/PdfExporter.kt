@@ -39,7 +39,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 private const val MAX_IMAGE_DECODE_DIMENSION = 4_096
-// Page units are 1/72 inch. Two pixels per unit keep at least 144 dpi, enough to read a photographed whiteboard.
+// Aim for 144 dpi on a 72-point page when the document budget allows it.
 private const val EXPORT_PIXELS_PER_POINT = 2f
 private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
 // PdfDocument holds every drawn photo until the file is written. This keeps them within 256 MB together.
@@ -83,6 +83,23 @@ internal fun imageSampleSize(width: Int, height: Int, targetWidth: Int, targetHe
 }
 
 internal data class PhotoSample(val sampleSize: Int, val pixels: Long)
+
+internal data class PhotoBounds(val width: Int, val height: Int, val widthPoints: Float, val heightPoints: Float) {
+    fun plan(share: Long, limit: Long) = planPhotoSample(width, height, widthPoints, heightPoints, share, limit)
+}
+
+internal fun planDocumentPhotos(
+    photos: Map<String, PhotoBounds>,
+    backgrounds: List<PdfRenderSize>,
+    limit: Long = MAX_IMAGE_DECODE_PIXELS,
+): Map<String, PhotoSample> {
+    val originalShare = photoPixelShare(photos.size)
+    val original = photos.mapValues { it.value.plan(originalShare, limit) }
+    val basePixels = backgrounds.sumOf { it.width.toLong() * it.height }
+    if (basePixels + original.values.sumOf { it.pixels } <= MAX_DOCUMENT_IMAGE_PIXELS) return original
+    val reducedShare = photoPixelShare(photos.size, backgrounds)
+    return photos.mapValues { it.value.plan(reducedShare, limit) }
+}
 
 internal fun planPhotoSample(
     width: Int,
@@ -190,11 +207,11 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val backgrounds = content.pages.filter { it.pdfSourceId != null }
         val images = content.elements.filter { it.kind == ElementKind.IMAGE.name && it.assetId != null }
         val base = backgrounds.map { fitPdfRenderSize(it.widthPoints, it.heightPoints) }
-        val photoShare = photoPixelShare(images.size, base)
-        val photos = images.associate { image ->
+        val bounds = images.associate { image ->
             currentCoroutineContext().ensureActive()
-            image.id to planImage(image, photoShare)
+            image.id to photoBounds(image)
         }
+        val photos = planDocumentPhotos(bounds, base, maxImageDecodePixels)
         val sizes = exportPdfBackgroundSizes(base, photos.values.sumOf { it.pixels })
         val sizeByPage = backgrounds.indices.associate { backgrounds[it].id to sizes[it] }
         val document = PdfDocument()
@@ -346,18 +363,18 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         canvas.restoreToCount(saved)
     }
 
-    private fun planImage(element: ElementEntity, photoShare: Long): PhotoSample {
+    private fun photoBounds(element: ElementEntity): PhotoBounds {
         val file = assets.file(requireNotNull(element.assetId))
         require(file.isFile) { "Image asset missing" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Image asset is corrupt")
-        return planPhotoSample(bounds.outWidth, bounds.outHeight, element.width, element.height, photoShare, maxImageDecodePixels)
+        return PhotoBounds(bounds.outWidth, bounds.outHeight, element.width, element.height)
     }
 
     private fun drawImage(canvas: Canvas, element: ElementEntity, photo: PhotoSample?) {
         val id = element.assetId ?: return
-        val sample = photo ?: planImage(element, MAX_DOCUMENT_IMAGE_PIXELS)
+        val sample = photo ?: photoBounds(element).plan(MAX_DOCUMENT_IMAGE_PIXELS, maxImageDecodePixels)
         val bitmap = decodeOrientedImage(assets.file(id), sample.sampleSize)
         try {
             val scale = minOf(element.width / bitmap.width, element.height / bitmap.height)

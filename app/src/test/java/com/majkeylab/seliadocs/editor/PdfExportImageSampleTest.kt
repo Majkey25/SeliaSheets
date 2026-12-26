@@ -59,17 +59,28 @@ class PdfExportImageSampleTest {
     @Test
     fun fourSmallPhotosLeaveEnoughRoomForSharpPdfText() {
         val pages = listOf(PdfRenderSize(595, 842))
-        val share = photoPixelShare(4, pages)
-        val photos = List(4) { planPhotoSample(4_032, 3_024, 200f, 150f, share) }
+        val inputs = (1..4).associate { it.toString() to PhotoBounds(4_032, 3_024, 200f, 150f) }
+        val photos = planDocumentPhotos(inputs, pages).values
         assertEquals(504L * 378, photos.first().pixels)
         assertEquals(PdfRenderSize(1_190, 1_684), exportPdfBackgroundSizes(pages, photos.sumOf { it.pixels }).single())
     }
 
     @Test
+    fun smallerPhotosLeaveRoomForLargerPhotosInTheSameNotebook() {
+        val pages = List(80) { PdfRenderSize(595, 842) }
+        val inputs = (1..80).associate {
+            it.toString() to if (it <= 20) PhotoBounds(4_032, 3_024, 446f, 335f) else PhotoBounds(4_032, 3_024, 200f, 150f)
+        }
+        val photos = planDocumentPhotos(inputs, pages).values
+        assertEquals(20, photos.count { it.sampleSize == 4 })
+        assertEquals(60, photos.count { it.sampleSize == 8 })
+    }
+
+    @Test
     fun mixedPagesReserveSpaceForBackgroundsWithoutPenalizingASinglePhoto() {
         fun sample(photos: Int, pages: Int): Int {
-            val share = photoPixelShare(photos, List(pages) { PdfRenderSize(595, 842) })
-            return imageSampleSize(1_008, 756, 892, 670, maxPixels = exportImagePixels(share, 446f, 335f))
+            val inputs = (1..photos).associate { it.toString() to PhotoBounds(1_008, 756, 446f, 335f) }
+            return planDocumentPhotos(inputs, List(pages) { PdfRenderSize(595, 842) }).values.first().sampleSize
         }
         assertEquals(2, sample(80, 80))
         assertEquals(1, sample(1, 88))
