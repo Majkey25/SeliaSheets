@@ -2,6 +2,10 @@
 
 All notable changes to PenJot are documented here.
 
+## [0.13.3] - 2026-12-26
+
+* SeliaSheets is now PenJot. Your notebooks, handwriting and existing backup files still work. New backups use the PenJot name.
+
 ## [0.13.2] - 2026-12-26
 
 * Export a single notebook from the backup screen. Android now checks the memory needed for restore before writing the backup.

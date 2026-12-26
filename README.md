@@ -15,7 +15,7 @@ PenJot is a private, offline-first Android notebook for students. It combines or
 
 In Safari, choose Share → Add to Home Screen. The web edition saves locally on a shared GitHub Pages origin. Avoid sensitive data. It has separate web backups and no Android sync. See the [web guide](web/README.md).
 
-Download `0.13.1` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.1/SeliaSheets-0.13.1.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.1/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.13.1).
+Download `0.13.3` | [Android APK](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.3/PenJot-0.13.3.apk) · [Checksums](https://github.com/Majkey25/SeliaSheets/releases/download/v0.13.3/SHA256SUMS) · [Release notes](https://github.com/Majkey25/SeliaSheets/releases/tag/v0.13.3).
 
 New installations start with **Pen + finger**. Draw with one finger and use two to pan a zoomed page, turn pages at normal zoom or pinch to zoom. Tap **Pen + finger** to switch to **Pen only** and navigate with one finger. Your pen works in both modes. Existing notebooks and saved defaults keep their previous setting.
 
