@@ -45,12 +45,12 @@ private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
 // PdfDocument holds every drawn photo until the file is written. This keeps them within 256 MB together.
 private const val MAX_DOCUMENT_IMAGE_PIXELS = 64L * 1_024 * 1_024
 
-// Keep the original resolution for very long documents. Only spend spare pixels on a sharper background.
-internal fun exportPdfBackgroundSize(width: Int, height: Int, imageCount: Int): PdfRenderSize {
-    val base = fitPdfRenderSize(width, height)
-    val target = fitPdfRenderSize(base.width * 2, base.height * 2)
-    val share = MAX_DOCUMENT_IMAGE_PIXELS / imageCount.coerceAtLeast(1)
-    return if (target.width.toLong() * target.height <= share) target else base
+// Reserve all photos and full-size backgrounds before spending pixels on sharper text.
+// Prefer consistent resolution across the notebook to making only the first pages sharp.
+internal fun exportPdfBackgroundSizes(pages: List<PdfRenderSize>, photoPixels: Long): List<PdfRenderSize> {
+    val base = pages.map { fitPdfRenderSize(it.width, it.height) }
+    val target = base.map { fitPdfRenderSize(it.width * 2, it.height * 2) }
+    return if (target.sumOf { it.width.toLong() * it.height } <= MAX_DOCUMENT_IMAGE_PIXELS - photoPixels) target else base
 }
 
 /** Shares the photo budget of a document, but never drops below one pixel per page unit. */
@@ -161,8 +161,14 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val strokesByPage = content.strokes.groupBy { it.pageId }
         val elementsByPage = content.elements.groupBy { it.pageId }
         val blocksByPage = content.blocks.groupBy { it.pageId }
-        val imageCount = content.elements.count { it.kind == ElementKind.IMAGE.name } +
-            content.pages.count { it.pdfSourceId != null }
+        val backgrounds = content.pages.filter { it.pdfSourceId != null }
+        val images = content.elements.filter { it.kind == ElementKind.IMAGE.name }
+        val imageCount = images.size + backgrounds.size
+        val photoPixels = images.sumOf {
+            minOf(maxImageDecodePixels, exportImagePixels(imageCount, it.width, it.height))
+        }
+        val sizes = exportPdfBackgroundSizes(backgrounds.map { PdfRenderSize(it.widthPoints, it.heightPoints) }, photoPixels)
+        val sizeByPage = backgrounds.indices.associate { backgrounds[it].id to sizes[it] }
         val document = PdfDocument()
         var documentFailure: Throwable? = null
         try {
@@ -181,7 +187,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                 try {
                     background =
                         page.pdfSourceId?.let(pdfSources::get)?.let { source ->
-                            val size = exportPdfBackgroundSize(page.widthPoints, page.heightPoints, imageCount)
+                            val size = sizeByPage.getValue(page.id)
                             renderPdfPage(source, page, size.width, size.height)
                         }
                     currentCoroutineContext().ensureActive()

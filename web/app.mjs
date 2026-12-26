@@ -8,8 +8,12 @@ const DB="SeliaSheets-web";
 let importing=false;
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let db, library, bookId, pageId, mode="ink", live, drawFrame, saveTimer, saving=false,dirty=false, revision=0, storageBlocked=false;
+let storageWarning;
 function status(message,error=false){
-  if(storageBlocked)return;
+  if(storageBlocked){
+    if(!error)return;
+    message=storageWarning+" "+message;
+  }
   $("status").textContent=message;
   $("status").classList.toggle("error",error);
 }
@@ -146,7 +150,8 @@ async function save(){
     }
     if(!saveTimer)status("Saved locally");
   } catch(e) {
-    status(e instanceof StaleRevision?e.message:"Could not save. Export a backup before closing.",true);
+    storageWarning=e instanceof StaleRevision?e.message:"Could not save. Export a backup before closing.";
+    status(storageWarning,true);
     storageBlocked=true;
     $("workspace").inert=true;
     for(const id of ["renameBook","remove","restore"])$(id).disabled=true;

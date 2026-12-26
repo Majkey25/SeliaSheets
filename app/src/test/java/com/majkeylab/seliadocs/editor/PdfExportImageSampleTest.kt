@@ -1,5 +1,6 @@
 package com.majkeylab.seliadocs.editor
 
+import com.majkeylab.seliadocs.pdf.PdfRenderSize
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -19,15 +20,19 @@ import org.junit.Test
 class PdfExportImageSampleTest {
     @Test
     fun pdfBackgroundsUseAvailableResolutionWithoutUpscalingLongDocuments() {
-        val a4 = exportPdfBackgroundSize(595, 842, 4)
+        val page = PdfRenderSize(595, 842)
+        val a4 = exportPdfBackgroundSizes(List(4) { page }, 0L).first()
         assertEquals(1_190, a4.width)
         assertEquals(1_684, a4.height)
-        val longBook = exportPdfBackgroundSize(595, 842, 300)
+        val longBook = exportPdfBackgroundSizes(List(300) { page }, 0L).first()
         assertEquals(595, longBook.width)
         assertEquals(842, longBook.height)
-        val large = exportPdfBackgroundSize(14_400, 7_200, 1)
+        val large = exportPdfBackgroundSizes(listOf(PdfRenderSize(14_400, 7_200)), 0L).single()
         assertEquals(4_096, large.width)
         assertEquals(2_048, large.height)
+        val mixed = List(25) { page } + List(6) { large }
+        assertEquals(mixed, exportPdfBackgroundSizes(mixed, 0L))
+        assertEquals(listOf(page), exportPdfBackgroundSizes(listOf(page), 66_000_000L))
     }
 
     @Test
