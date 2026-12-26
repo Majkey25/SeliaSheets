@@ -145,7 +145,8 @@ internal fun WritingShortcuts(
 private fun WidthPresets(width: Float, highlighter: Boolean, enabled: Boolean, onSelect: (Float) -> Unit) {
     val previewScale = if (highlighter) 5f else 2f
     var open by remember(highlighter) { mutableStateOf(false) }
-    val description = stringResource(R.string.quick_width, width.toString())
+    val label = stringResource(if (highlighter) R.string.highlighter_width else R.string.pen_width)
+    val description = stringResource(R.string.quick_width, label, width.toString())
     Box {
         IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.testTag("quick-width")) {
             val ink = MaterialTheme.colorScheme.onSurface
@@ -155,6 +156,8 @@ private fun WidthPresets(width: Float, highlighter: Boolean, enabled: Boolean, o
             }
         }
         DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
+            Text(label, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val options = if (highlighter) listOf(10, 22, 38, 56) else listOf(1, 2, 4, 8, 16)
             options.forEach { points ->
                 DropdownMenuItem(

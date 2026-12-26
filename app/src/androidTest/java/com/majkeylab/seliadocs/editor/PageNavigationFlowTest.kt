@@ -42,6 +42,9 @@ import com.majkeylab.seliadocs.ui.SeliaDocsTheme
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import com.majkeylab.seliadocs.settings.SettingsRepository
+import com.majkeylab.seliadocs.settings.DefaultTool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -429,6 +432,20 @@ class PageNavigationFlowTest {
     fun expandedEditorCanEnableAndSaveFingerAnnotations() = assertFingerAnnotation(widthDp = 1280)
 
     private fun assertFingerAnnotation(widthDp: Int) {
+        val settings = SettingsRepository.create(rule.activity.application)
+        val previous = runBlocking { settings.settings.first() }
+        try {
+            runBlocking { settings.update { it.copy(fingerDrawing = true, quickTools = true, defaultTool = DefaultTool.PEN) } }
+            drawAndReopen(widthDp)
+        } finally {
+            runBlocking {
+                settings.update { it.copy(fingerDrawing = previous.fingerDrawing, quickTools = previous.quickTools,
+                    defaultTool = previous.defaultTool) }
+            }
+        }
+    }
+
+    private fun drawAndReopen(widthDp: Int) {
         val title = openEditor(widthDp)
         val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
         val notebook = runBlocking { repository.getAllNotebooks().single { it.title == title } }

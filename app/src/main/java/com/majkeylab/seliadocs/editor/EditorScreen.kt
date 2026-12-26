@@ -1010,7 +1010,7 @@ private fun EditorScreen(
     var fitRequest by remember { mutableStateOf(0) }
     BackHandler(
         enabled = focused && editable && ownsTextFocus && !hasPdfSelection &&
-            !contentsOpen && !searchOpen && inlineTextDraft == null && state.tool != EditorTool.TYPE,
+            !contentsOpen && !searchOpen && inlineTextDraft == null,
     ) {
         focused = false
     }

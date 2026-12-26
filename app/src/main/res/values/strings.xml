@@ -405,7 +405,7 @@
     <string name="input_pen_hint">Write with your pen. Use a finger to navigate.</string>
     <string name="focus_on">Hide tools</string>
     <string name="focus_off">Show tools</string>
-    <string name="quick_width">Stroke width, %1$s pt</string>
+    <string name="quick_width">%1$s, %2$s pt</string>
     <string name="width_preset">%1$s pt</string>
     <string name="only_favorites">Favorites</string>
     <string name="sort_books">Sort notebooks</string>

@@ -112,8 +112,14 @@ internal fun LibraryScreen(
     var deleteTarget by remember { mutableStateOf<NotebookEntity?>(null) }
     var actionTarget by remember { mutableStateOf<NotebookEntity?>(null) }
 
-    LaunchedEffect(visible.firstOrNull()?.id, favorites, order, state.query, state.trash) {
-        gridState.scrollToItem(0)
+    val createdId by viewModel.createdNotebook.collectAsStateWithLifecycle()
+    LaunchedEffect(visible, createdId) {
+        val id = createdId ?: return@LaunchedEffect
+        val index = visible.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            gridState.scrollToItem(index)
+            viewModel.notebookShown(id)
+        }
     }
 
     if (createOpen) {
@@ -122,7 +128,6 @@ internal fun LibraryScreen(
             onDismiss = { createOpen = false },
             onCreate = {
                 favorites = false
-                order = LibraryOrder.RECENT
                 viewModel.createNotebook(it)
                 createOpen = false
             },
@@ -154,13 +159,13 @@ internal fun LibraryScreen(
             topBar = {
                 LibraryTopBar(
                     state = state,
-                    onQueryChange = viewModel::setQuery,
-                    onTrashChange = viewModel::setTrash,
+                    onQueryChange = { viewModel.setQuery(it); gridState.requestScrollToItem(0) },
+                    onTrashChange = { viewModel.setTrash(it); gridState.requestScrollToItem(0) },
                     onSettings = onSettings,
                     favorites = favorites,
-                    onFilter = { favorites = it },
+                    onFilter = { favorites = it; gridState.requestScrollToItem(0) },
                     order = order,
-                    onOrder = { order = it },
+                    onOrder = { order = it; gridState.requestScrollToItem(0) },
                     list = settings.libraryList,
                     onViewChange = { onUpdateSettings { it.copy(libraryList = !it.libraryList) } },
                 )

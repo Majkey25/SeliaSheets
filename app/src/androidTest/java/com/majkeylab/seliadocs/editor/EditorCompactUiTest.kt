@@ -63,6 +63,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.majkeylab.seliadocs.settings.SettingsRepository
+import com.majkeylab.seliadocs.settings.DefaultTool
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicBoolean
 import com.majkeylab.seliadocs.MainActivity
@@ -1420,7 +1421,7 @@ class EditorCompactUiTest {
         val settings = SettingsRepository.create(rule.activity.application)
         val previous = runBlocking { settings.settings.first() }
         try {
-            runBlocking { settings.update { it.copy(quickTools = true, penWidth = 4f, penColorArgb = 0xFF202124.toInt()) } }
+            runBlocking { settings.update { it.copy(defaultTool = DefaultTool.PEN, quickTools = true, penWidth = 4f, penColorArgb = 0xFF202124.toInt()) } }
             openCompactEditor()
             rule.onNodeWithTag("quick-color-blue").performClick()
             rule.waitUntil(5_000) {
@@ -1441,7 +1442,8 @@ class EditorCompactUiTest {
             rule.onNodeWithTag("brush-color-blue").assertIsSelected()
         } finally {
             runBlocking {
-                settings.update { it.copy(quickTools = previous.quickTools, penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
+                settings.update { it.copy(defaultTool = previous.defaultTool, quickTools = previous.quickTools,
+                    penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
             }
         }
     }

@@ -247,8 +247,10 @@ class EditorWorkspaceFlowTest {
     }
 
     @Test fun hiddenToolsInInactivePaneDoNotInterceptBack() {
+        useSplitLayout()
         val titles = fixture()
         openBeside(titles.second)
+        waitFor(hasTestTag("workspace-divider"))
         menu(1)
         rule.onNodeWithTag("hide-tools").performClick()
         waitFor(hasTestTag("show-tools") and inPane(1))
@@ -517,12 +519,16 @@ class EditorWorkspaceFlowTest {
         }
     }
 
-    @Test fun savedDraftFromPreviousPageCannotOverwriteOtherPaneEdits() {
+    private fun useSplitLayout() {
         rule.activity.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.WindowSize(DpSize(1_000.dp, 744.dp))) {
                 SeliaDocsApp()
             }
         }
+    }
+
+    @Test fun savedDraftFromPreviousPageCannotOverwriteOtherPaneEdits() {
+        useSplitLayout()
         val titles = fixture()
         val firstPage = requireNotNull(editor(0).state.value.selectedPage).id
         val extraPages = runBlocking { List(2) { repository().addPage(notebooks.first()) } }
