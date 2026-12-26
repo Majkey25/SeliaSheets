@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -1043,9 +1045,19 @@ class EditorCompactUiTest {
             val menu = runCatching { rule.onNodeWithTag("toolbar-insert-text").printToString() }
             throw AssertionError("Text placement missing: $state\nMenu tap: $menuTap\nMenu: $menu\nPlacement: $placement\n${nativeWindowDiagnostics()}", failure)
         }
-        rule.onNodeWithTag("inline-text-placement").performTouchInput { click(center) }
+        // The popup can still own the window after the page starts accepting text.
         rule.waitUntil(5_000) {
-            runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
+            !hasTag("toolbar-insert-text") && rule.runOnIdle { rule.activity.hasWindowFocus() }
+        }
+        rule.onNodeWithTag("inline-text-placement").performTouchInput { click(center) }
+        try {
+            rule.waitUntil(5_000) {
+                runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
+            }
+        } catch (failure: ComposeTimeoutException) {
+            val holder = rule.runOnIdle { ViewModelProvider(rule.activity)["editor-session-holder", EditorSessionHolder::class.java] }
+            throw AssertionError("Missing inline editor. Placement visible=${hasTag("inline-text-placement")}, " +
+                "draft origin=${holder.inlineTextDraft.value?.origin}, ${nativeWindowDiagnostics()}", failure)
         }
     }
 
@@ -1614,7 +1626,10 @@ class EditorCompactUiTest {
                 DeviceConfigurationOverride.WindowSize(DpSize(widthDp.dp, 744.dp)),
             ) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
-                    SeliaDocsApp()
+                    // The simulated tablet ends above the phone keyboard. Native IME coverage
+                    // uses createAndOpenNotebook without the forced tablet viewport.
+                    val viewport = if (widthDp == 1280) Modifier.consumeWindowInsets(WindowInsets.ime) else Modifier
+                    Box(viewport.fillMaxSize()) { SeliaDocsApp() }
                 }
             }
         }

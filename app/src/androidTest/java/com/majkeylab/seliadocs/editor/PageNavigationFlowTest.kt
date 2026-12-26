@@ -10,11 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.WindowSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -431,21 +433,56 @@ class PageNavigationFlowTest {
     @Test
     fun expandedEditorCanEnableAndSaveFingerAnnotations() = assertFingerAnnotation(widthDp = 1280)
 
-    private fun assertFingerAnnotation(widthDp: Int) {
+    @Test
+    fun aFingerStrokeWithThePenIsVisibleAfterReopening() = withFingerDefaults {
+        val title = openEditor(360)
+        val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
+        val page = runBlocking {
+            val book = repository.getAllNotebooks().single { it.title == title }
+            repository.getPages(book.id).single()
+        }
+        fun hasBlueInk(): Boolean {
+            val pixels = rule.onNodeWithTag("page-paper").captureToImage().toPixelMap()
+            val x = pixels.width / 2
+            return (pixels.height * 2 / 5 until pixels.height * 3 / 5).any { y ->
+                val color = pixels[x, y]
+                color.blue - color.red > 0.3f
+            }
+        }
+        rule.onNodeWithTag("finger-mode").assertIsOn()
+        assertEquals(false, hasBlueInk())
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            swipe(Offset(width * 0.3f, centerY), Offset(width * 0.7f, centerY), 420)
+        }
+        rule.waitUntil(10_000) { runBlocking { repository.getStrokes(page.id).size == 1 } }
+        val stroke = runBlocking { repository.getStrokes(page.id).single() }
+        assertEquals(BrushKind.RESPONSIVE_PEN.name, stroke.brushKind)
+        assertEquals(InputToolType.TOUCH, stroke.toInkStroke().inputs[0].toolType)
+        rule.waitUntil(5_000) { hasBlueInk() }
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Open $title")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Open $title").performClick()
+        rule.waitUntil(10_000) { runCatching { hasBlueInk() }.getOrDefault(false) }
+    }
+
+    private fun withFingerDefaults(block: () -> Unit) {
         val settings = SettingsRepository.create(rule.activity.application)
         val previous = runBlocking { settings.settings.first() }
         try {
-            runBlocking { settings.update { it.copy(fingerDrawing = true, quickTools = true, defaultTool = DefaultTool.PEN) } }
-            drawAndReopen(widthDp)
+            runBlocking {
+                settings.update { it.copy(fingerDrawing = true, quickTools = true, defaultTool = DefaultTool.PEN,
+                    penColorArgb = 0xFF3156D9.toInt(), penWidth = 6f) }
+            }
+            block()
         } finally {
             runBlocking {
                 settings.update { it.copy(fingerDrawing = previous.fingerDrawing, quickTools = previous.quickTools,
-                    defaultTool = previous.defaultTool) }
+                    defaultTool = previous.defaultTool, penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
             }
         }
     }
 
-    private fun drawAndReopen(widthDp: Int) {
+    private fun assertFingerAnnotation(widthDp: Int) = withFingerDefaults {
         val title = openEditor(widthDp)
         val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
         val notebook = runBlocking { repository.getAllNotebooks().single { it.title == title } }
