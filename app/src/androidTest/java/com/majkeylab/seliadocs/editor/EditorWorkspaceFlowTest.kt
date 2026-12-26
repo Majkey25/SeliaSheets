@@ -246,6 +246,20 @@ class EditorWorkspaceFlowTest {
         assertEquals(EditorAction.WorkspaceSave(9), holder.takeReadyAction())
     }
 
+    @Test fun hiddenToolsInInactivePaneDoNotInterceptBack() {
+        useSplitLayout()
+        val titles = fixture()
+        openBeside(titles.second)
+        waitFor(hasTestTag("workspace-divider"))
+        menu(1)
+        rule.onNodeWithTag("hide-tools").performClick()
+        waitFor(hasTestTag("show-tools") and inPane(1))
+        paneNode(0, "workspace-pane-header").performTouchInput { click(Offset(8f, height / 2f)) }
+        androidx.test.espresso.Espresso.pressBack()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("secondary-editor")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithTag("primary-editor").assertIsDisplayed()
+    }
+
     @Test fun systemBackDismissesActiveSecondaryPdfSelectionBeforeClosingPane() {
         val titles = fixture()
         openBeside(titles.second)
@@ -505,12 +519,16 @@ class EditorWorkspaceFlowTest {
         }
     }
 
-    @Test fun savedDraftFromPreviousPageCannotOverwriteOtherPaneEdits() {
+    private fun useSplitLayout() {
         rule.activity.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.WindowSize(DpSize(1_000.dp, 744.dp))) {
                 SeliaDocsApp()
             }
         }
+    }
+
+    @Test fun savedDraftFromPreviousPageCannotOverwriteOtherPaneEdits() {
+        useSplitLayout()
         val titles = fixture()
         val firstPage = requireNotNull(editor(0).state.value.selectedPage).id
         val extraPages = runBlocking { List(2) { repository().addPage(notebooks.first()) } }

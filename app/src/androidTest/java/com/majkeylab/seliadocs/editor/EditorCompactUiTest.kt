@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -63,6 +65,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.majkeylab.seliadocs.settings.SettingsRepository
+import com.majkeylab.seliadocs.settings.DefaultTool
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicBoolean
 import com.majkeylab.seliadocs.MainActivity
@@ -1042,9 +1045,19 @@ class EditorCompactUiTest {
             val menu = runCatching { rule.onNodeWithTag("toolbar-insert-text").printToString() }
             throw AssertionError("Text placement missing: $state\nMenu tap: $menuTap\nMenu: $menu\nPlacement: $placement\n${nativeWindowDiagnostics()}", failure)
         }
-        rule.onNodeWithTag("inline-text-placement").performTouchInput { click(center) }
+        // The popup can still own the window after the page starts accepting text.
         rule.waitUntil(5_000) {
-            runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
+            !hasTag("toolbar-insert-text") && rule.runOnIdle { rule.activity.hasWindowFocus() }
+        }
+        rule.onNodeWithTag("inline-text-placement").performTouchInput { click(center) }
+        try {
+            rule.waitUntil(5_000) {
+                runCatching { rule.onNodeWithTag("inline-text-editor").assertIsDisplayed() }.isSuccess
+            }
+        } catch (failure: ComposeTimeoutException) {
+            val holder = rule.runOnIdle { ViewModelProvider(rule.activity)["editor-session-holder", EditorSessionHolder::class.java] }
+            throw AssertionError("Missing inline editor. Placement visible=${hasTag("inline-text-placement")}, " +
+                "draft origin=${holder.inlineTextDraft.value?.origin}, ${nativeWindowDiagnostics()}", failure)
         }
     }
 
@@ -1416,6 +1429,38 @@ class EditorCompactUiTest {
     }
 
     @Test
+    fun quickControlsAndFocusKeepTheSelectedBrush() {
+        val settings = SettingsRepository.create(rule.activity.application)
+        val previous = runBlocking { settings.settings.first() }
+        try {
+            runBlocking { settings.update { it.copy(defaultTool = DefaultTool.PEN, quickTools = true, penWidth = 4f, penColorArgb = 0xFF202124.toInt()) } }
+            openCompactEditor()
+            rule.onNodeWithTag("quick-color-blue").performClick()
+            rule.waitUntil(5_000) {
+                runCatching { rule.onNodeWithTag("quick-color-blue").assertIsSelected() }.isSuccess
+            }
+            rule.onNodeWithTag("quick-width").performClick()
+            rule.onNodeWithTag("quick-width-8").performClick()
+            rule.onNodeWithTag("compact-more").performClick()
+            rule.onNodeWithTag("hide-tools").performClick()
+            rule.onNodeWithTag("compact-palette").assertDoesNotExist()
+            rule.onNodeWithTag("page-paper").assertIsDisplayed()
+            rule.onNodeWithTag("show-tools").performClick()
+            rule.onNodeWithTag("quick-color-blue").assertIsSelected()
+            rule.onNodeWithTag("compact-tool-pen").performClick()
+            rule.onNodeWithTag("writing-shortcuts").assertDoesNotExist()
+            assertEquals(8f, rule.onNodeWithTag("brush-width-slider").fetchSemanticsNode()
+                .config[SemanticsProperties.ProgressBarRangeInfo].current)
+            rule.onNodeWithTag("brush-color-blue").assertIsSelected()
+        } finally {
+            runBlocking {
+                settings.update { it.copy(defaultTool = previous.defaultTool, quickTools = previous.quickTools,
+                    penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
+            }
+        }
+    }
+
+    @Test
     fun compactPenExposesWidthsAndColorsWithoutLeavingEditor() {
         openCompactEditor()
 
@@ -1482,6 +1527,9 @@ class EditorCompactUiTest {
     fun compactEraserMenuSelectsBothModesAndDismisses() {
         openCompactEditor()
 
+        rule.onNodeWithTag("compact-tool-eraser").performClick()
+        rule.onNodeWithTag("compact-tool-eraser").assertIsSelected()
+        rule.onNodeWithTag("compact-eraser-segment").assertDoesNotExist()
         rule.onNodeWithTag("compact-tool-eraser").performClick()
         rule.onNodeWithTag("compact-eraser-segment")
             .assertIsSelected()
@@ -1578,7 +1626,10 @@ class EditorCompactUiTest {
                 DeviceConfigurationOverride.WindowSize(DpSize(widthDp.dp, 744.dp)),
             ) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
-                    SeliaDocsApp()
+                    // The simulated tablet ends above the phone keyboard. Native IME coverage
+                    // uses createAndOpenNotebook without the forced tablet viewport.
+                    val viewport = if (widthDp == 1280) Modifier.consumeWindowInsets(WindowInsets.ime) else Modifier
+                    Box(viewport.fillMaxSize()) { SeliaDocsApp() }
                 }
             }
         }

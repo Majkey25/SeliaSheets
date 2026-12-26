@@ -46,6 +46,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush as ComposeBrush
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -104,7 +107,6 @@ import com.majkeylab.seliadocs.data.PAGE_TEXT_BOTTOM
 import com.majkeylab.seliadocs.data.PAGE_TEXT_MARGIN
 import com.majkeylab.seliadocs.data.PAGE_TEXT_MAX_LENGTH
 import com.majkeylab.seliadocs.data.PAGE_TEXT_TOP
-import com.majkeylab.seliadocs.data.PaperTemplate
 import com.majkeylab.seliadocs.data.StrokeEntity
 import com.majkeylab.seliadocs.data.TEXT_ELEMENT_MAX_LENGTH
 import com.majkeylab.seliadocs.data.pageTextFits
@@ -139,6 +141,13 @@ private data class CanvasPageFrame(
     /** AnimatedContent hashes this state in every layout pass; the generated hash would read all ink on the page. */
     override fun hashCode(): Int = page?.id.hashCode()
 }
+
+internal data class PaperDisplay(
+    val effects: Boolean = true,
+    val guides: Boolean = true,
+    val numbers: Boolean = true,
+    val swipePages: Boolean = true,
+)
 
 @Composable
 internal fun PageCanvas(
@@ -191,6 +200,8 @@ internal fun PageCanvas(
     pdfSearchHighlight: PdfSearchHighlight? = null,
     inkCache: PageInkCache? = null,
     loadPdfArea: (suspend (String, PdfRenderArea) -> androidx.compose.ui.graphics.ImageBitmap?)? = null,
+    display: PaperDisplay = PaperDisplay(),
+    fitRequest: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val frame = CanvasPageFrame(page, pageNumber, strokes, elements, blocks, ocrSearchHighlight, pageContentReady, pageContentRevision)
@@ -258,6 +269,8 @@ internal fun PageCanvas(
                     pdfSearchHighlight?.takeIf { it.pageId == targetPage.id },
                     inkCache,
                     loadPdfArea,
+                    display,
+                    fitRequest,
                 )
             }
         }
@@ -325,6 +338,8 @@ private fun Paper(
     pdfSearchHighlight: PdfSearchHighlight?,
     inkCache: PageInkCache?,
     loadPdfArea: (suspend (String, PdfRenderArea) -> androidx.compose.ui.graphics.ImageBitmap?)?,
+    display: PaperDisplay,
+    fitRequest: Int,
 ) {
     val ratio = page.widthPoints.toFloat() / page.heightPoints
     val pageInk = inkCache ?: remember(page.id) { PageInkCache() }
@@ -343,6 +358,13 @@ private fun Paper(
             if (selected.isEmpty()) null else InkSelectionGeometry.of(selected.map(decodedStrokes::get))
         }
     val viewport = remember(page.id) { PageViewportState(initialViewport) }
+    var appliedFit by remember(page.id) { mutableIntStateOf(fitRequest) }
+    LaunchedEffect(fitRequest) {
+        if (fitRequest != appliedFit) {
+            appliedFit = fitRequest
+            viewport.settle(PageViewport())
+        }
+    }
     var previewTransform by
         remember(
             selectedElement?.id,
@@ -356,17 +378,19 @@ private fun Paper(
         }
     val overlayGestureOwned = remember(page.id) { AtomicBoolean(false) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().padding(24.dp).clipToBounds(),
+        Modifier.fillMaxSize().padding(if (display.effects) 8.dp else 0.dp).clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
+        if (maxWidth <= 0.dp || maxHeight <= 0.dp) return@BoxWithConstraints
         val availableRatio = maxWidth / maxHeight
+        val fill = if (display.effects) 0.97f else 1f
         val paperWidth: androidx.compose.ui.unit.Dp
         val paperHeight: androidx.compose.ui.unit.Dp
         if (availableRatio > ratio) {
-            paperHeight = maxHeight * 0.94f
+            paperHeight = maxHeight * fill
             paperWidth = paperHeight * ratio
         } else {
-            paperWidth = maxWidth * 0.94f
+            paperWidth = maxWidth * fill
             paperHeight = paperWidth / ratio
         }
         val density = LocalDensity.current
@@ -426,7 +450,7 @@ private fun Paper(
                         )
                     }
                 }
-                .pointerInput(page.id, fingerDrawing, tool, paperWidthPx, paperHeightPx, viewportWidthPx, viewportHeightPx) {
+                .pointerInput(page.id, fingerDrawing, tool, display.swipePages, paperWidthPx, paperHeightPx, viewportWidthPx, viewportHeightPx) {
                     awaitEachGesture {
                         val arbiter = PageGestureArbiter()
                         var startCentroid: Offset? = null
@@ -528,7 +552,7 @@ private fun Paper(
                                     currentPage = pageNumber - 1,
                                     pageCount = pageCount,
                                 )
-                            if (isCurrentPage()) {
+                            if (display.swipePages && isCurrentPage()) {
                                 when (turn) {
                                     PageTurn.NONE -> Unit
                                     PageTurn.PREVIOUS -> onPreviousPage()
@@ -594,8 +618,8 @@ private fun Paper(
         Box(viewportModifier, contentAlignment = Alignment.Center) {
             Surface(
                 color = Color(0xFFFFFEFA),
-                shape = RoundedCornerShape(2.dp),
-                shadowElevation = 4.dp,
+                shape = RoundedCornerShape(if (display.effects) 3.dp else 0.dp),
+                shadowElevation = if (display.effects) 4.dp else 0.dp,
                 modifier =
                     Modifier
                         .testTag("page-paper")
@@ -646,7 +670,16 @@ private fun Paper(
                     } else {
                         null
                     }
-                PaperPattern(page.paper, Modifier.fillMaxSize())
+                if (display.guides) PaperPattern(page, Modifier.fillMaxSize())
+                if (display.effects && !isPdfPage) {
+                    Box(Modifier.fillMaxSize().drawWithCache {
+                        val shade = ComposeBrush.horizontalGradient(
+                            0f to Color(0x24745C43), 0.28f to Color(0x0C745C43), 1f to Color.Transparent,
+                            endX = size.width * 0.045f,
+                        )
+                        onDrawBehind { drawRect(shade) }
+                    })
+                }
                 pdfRender?.getOrNull()?.let { image ->
                     Image(
                         bitmap = image,
@@ -820,7 +853,7 @@ private fun Paper(
                             }
                         }
                 }
-                if (!isPdfPage) {
+                if (display.numbers && !isPdfPage) {
                     Text(
                         text = stringResource(R.string.page_number, pageNumber),
                         style = MaterialTheme.typography.labelSmall,
@@ -1416,45 +1449,3 @@ private fun brushFor(
         EditorTool.LASSO,
         -> InkCodec.createBrush(BrushKind.RESPONSIVE_PEN, penColorArgb, penWidth)
     }
-
-@Composable
-private fun PaperPattern(value: String, modifier: Modifier) {
-    val template = runCatching { PaperTemplate.valueOf(value) }.getOrDefault(PaperTemplate.BLANK)
-    Canvas(modifier) {
-        val lineColor = Color(0xFFD5D7DC)
-        val spacing = 28.dp.toPx()
-        when (template) {
-            PaperTemplate.BLANK -> Unit
-            PaperTemplate.RULED -> {
-                var y = spacing
-                while (y < size.height) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(0f, y), end = androidx.compose.ui.geometry.Offset(size.width, y))
-                    y += spacing
-                }
-            }
-            PaperTemplate.GRID -> {
-                var x = spacing
-                while (x < size.width) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(x, 0f), end = androidx.compose.ui.geometry.Offset(x, size.height))
-                    x += spacing
-                }
-                var y = spacing
-                while (y < size.height) {
-                    drawLine(lineColor, start = androidx.compose.ui.geometry.Offset(0f, y), end = androidx.compose.ui.geometry.Offset(size.width, y))
-                    y += spacing
-                }
-            }
-            PaperTemplate.DOT -> {
-                var y = spacing
-                while (y < size.height) {
-                    var x = spacing
-                    while (x < size.width) {
-                        drawCircle(lineColor, radius = 1.3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, y))
-                        x += spacing
-                    }
-                    y += spacing
-                }
-            }
-        }
-    }
-}

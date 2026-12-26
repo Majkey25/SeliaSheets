@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-Pages full of handwriting are much faster. Turning a page, zooming, and writing no longer wait for every stroke. PDF pages open sooner and stay sharp when you zoom in. Undo keeps up to 100 steps even on a full page.
+Write with a pen or your finger. Switch input modes in each notebook, change ink color or width, or hide tools for more space. Move the toolbar and choose which paper details to show. Lines stay aligned with your writing when you resize a page. Find notebooks with a favorites filter, sorting and a new list view. Existing notebooks keep their input settings.

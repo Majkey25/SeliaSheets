@@ -30,6 +30,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -52,17 +57,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import java.text.Collator
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.CoverColor
@@ -71,23 +77,49 @@ import com.majkeylab.seliadocs.data.NotebookEntity
 import com.majkeylab.seliadocs.settings.AppSettings
 import com.majkeylab.seliadocs.ui.coverColorValue
 
+private enum class LibraryOrder(val label: Int) {
+    PINNED(R.string.sort_favorite),
+    RECENT(R.string.sort_recent),
+    TITLE(R.string.sort_name),
+}
+
 @Composable
 internal fun LibraryScreen(
     viewModel: LibraryViewModel,
     settings: AppSettings,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onOpenNotebook: (String) -> Unit,
     onSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
+    var favorites by rememberSaveable { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf(LibraryOrder.PINNED) }
+    val visible = remember(state.notebooks, favorites, order, state.trash) {
+        val books = if (favorites && !state.trash) state.notebooks.filter { it.favorite } else state.notebooks
+        when (order) {
+            LibraryOrder.PINNED -> books
+            LibraryOrder.RECENT -> books.sortedByDescending { it.updatedAt }
+            LibraryOrder.TITLE -> {
+                val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+                books.sortedWith { a, b -> collator.compare(a.title, b.title) }
+            }
+        }
+    }
     var createOpen by rememberSaveable { mutableStateOf(false) }
     var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     val renameTarget = state.notebooks.firstOrNull { it.id == renameTargetId }
     var deleteTarget by remember { mutableStateOf<NotebookEntity?>(null) }
     var actionTarget by remember { mutableStateOf<NotebookEntity?>(null) }
 
-    LaunchedEffect(state.notebooks.firstOrNull()?.id) {
-        gridState.scrollToItem(0)
+    val createdId by viewModel.createdNotebook.collectAsStateWithLifecycle()
+    LaunchedEffect(visible, createdId) {
+        val id = createdId ?: return@LaunchedEffect
+        val index = visible.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            gridState.scrollToItem(index)
+            viewModel.notebookShown(id)
+        }
     }
 
     if (createOpen) {
@@ -95,6 +127,7 @@ internal fun LibraryScreen(
             defaults = settings,
             onDismiss = { createOpen = false },
             onCreate = {
+                favorites = false
                 viewModel.createNotebook(it)
                 createOpen = false
             },
@@ -126,9 +159,20 @@ internal fun LibraryScreen(
             topBar = {
                 LibraryTopBar(
                     state = state,
-                    onQueryChange = viewModel::setQuery,
-                    onTrashChange = viewModel::setTrash,
+                    onQueryChange = { viewModel.setQuery(it); gridState.requestScrollToItem(0) },
+                    onTrashChange = { viewModel.setTrash(it); gridState.requestScrollToItem(0) },
                     onSettings = onSettings,
+                    favorites = favorites,
+                    onFilter = { favorites = it; gridState.requestScrollToItem(0) },
+                    order = order,
+                    onOrder = {
+                        if (order != it) {
+                            order = it
+                            gridState.requestScrollToItem(0)
+                        }
+                    },
+                    list = settings.libraryList,
+                    onViewChange = { onUpdateSettings { it.copy(libraryList = !it.libraryList) } },
                 )
             },
             floatingActionButton = {
@@ -140,17 +184,21 @@ internal fun LibraryScreen(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
-                        Text("+", fontSize = 28.sp)
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_add), null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(description, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             },
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (state.notebooks.isEmpty()) {
-                    EmptyLibrary(state, modifier = Modifier.align(Alignment.Center))
+                if (visible.isEmpty()) {
+                    EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
                 } else {
                     val columns =
-                        if (LocalDensity.current.fontScale * settings.interfaceTextScale >= 1.5f) {
+                        if (settings.libraryList || LocalDensity.current.fontScale * settings.interfaceTextScale >= 1.5f) {
                             GridCells.Fixed(1)
                         } else {
                             GridCells.Adaptive(148.dp)
@@ -162,9 +210,11 @@ internal fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(state.notebooks, key = NotebookEntity::id) { notebook ->
+                        items(visible, key = NotebookEntity::id) { notebook ->
                             NotebookCover(
                                 notebook = notebook,
+                                list = settings.libraryList,
+                                effects = settings.paperEffects,
                                 onOpen = { onOpenNotebook(notebook.id) },
                                 onActions = { actionTarget = notebook },
                             )
@@ -217,7 +267,14 @@ private fun LibraryTopBar(
     onQueryChange: (String) -> Unit,
     onTrashChange: (Boolean) -> Unit,
     onSettings: () -> Unit,
+    favorites: Boolean,
+    onFilter: (Boolean) -> Unit,
+    order: LibraryOrder,
+    onOrder: (LibraryOrder) -> Unit,
+    list: Boolean,
+    onViewChange: () -> Unit,
 ) {
+    var sortOpen by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         TopAppBar(
             modifier = Modifier.testTag("library-top-bar"),
@@ -226,6 +283,8 @@ private fun LibraryTopBar(
                     text = stringResource(if (state.trash) R.string.trash else R.string.app_name),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("library-top-bar-title"),
                 )
             },
@@ -239,23 +298,69 @@ private fun LibraryTopBar(
         OutlinedTextField(
             value = state.query,
             onValueChange = onQueryChange,
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
+            trailingIcon = if (state.query.isEmpty()) null else {
+                {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_query))
+                    }
+                }
+            },
+            shape = RoundedCornerShape(18.dp),
             placeholder = { Text(stringResource(R.string.search_notebooks)) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                if (!state.trash) FilterChip(
+                    selected = favorites,
+                    onClick = { onFilter(!favorites) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(18.dp)) },
+                    label = { Text(stringResource(R.string.only_favorites), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("favorites-filter"),
+                )
+            }
+            Box {
+                IconButton(onClick = { sortOpen = true }) {
+                    Icon(painterResource(R.drawable.ic_sort), stringResource(R.string.sort_books))
+                }
+                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                    LibraryOrder.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(option.label)) },
+                            modifier = Modifier.semantics { selected = option == order },
+                            leadingIcon = { androidx.compose.material3.RadioButton(selected = option == order, onClick = null) },
+                            onClick = { sortOpen = false; onOrder(option) },
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onViewChange, modifier = Modifier.testTag("library-layout")) {
+                Icon(
+                    painterResource(if (list) R.drawable.ic_grid_view else R.drawable.ic_list_view),
+                    stringResource(if (list) R.string.view_grid else R.string.view_list),
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyLibrary(state: LibraryUiState, modifier: Modifier = Modifier) {
+private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Modifier = Modifier) {
     val title = when {
         state.query.isNotBlank() -> R.string.no_matching_notebooks
         state.trash -> R.string.trash_empty
+        favorites -> R.string.no_favorites
         else -> R.string.no_notebooks
     }
     val hint = when {
         state.query.isNotBlank() -> R.string.no_matching_notebooks_hint
         state.trash -> R.string.trash_empty_hint
+        favorites -> R.string.no_favorites_hint
         else -> R.string.no_notebooks_hint
     }
     Column(
@@ -263,7 +368,16 @@ private fun EmptyLibrary(state: LibraryUiState, modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleLarge)
+        Icon(
+            painterResource(when {
+                state.query.isNotBlank() -> R.drawable.ic_search
+                state.trash -> R.drawable.ic_trash
+                favorites -> R.drawable.ic_star
+                else -> R.drawable.ic_notebook
+            }),
+            null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(stringResource(title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(
             stringResource(hint),
             style = MaterialTheme.typography.bodyMedium,
@@ -275,48 +389,59 @@ private fun EmptyLibrary(state: LibraryUiState, modifier: Modifier = Modifier) {
 @Composable
 private fun NotebookCover(
     notebook: NotebookEntity,
+    list: Boolean,
+    effects: Boolean,
     onOpen: () -> Unit,
     onActions: () -> Unit,
 ) {
     val openDescription = stringResource(R.string.open_notebook, notebook.title)
     val actionsDescription = stringResource(R.string.notebook_actions, notebook.title)
+    val open = Modifier.clickable(role = Role.Button, onClick = onOpen).semantics { contentDescription = openDescription }
+    val menu: @Composable () -> Unit = {
+        IconButton(onClick = onActions) {
+            Icon(painterResource(R.drawable.ic_more_vert), actionsDescription)
+        }
+    }
+    if (list) {
+        Row(Modifier.fillMaxWidth().then(open).heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                Modifier.size(42.dp, 56.dp),
+                color = notebookCoverColor(notebook.coverColor),
+                shape = RoundedCornerShape(5.dp),
+            ) {
+                CoverPatternOverlay(notebook.coverPattern, Modifier.fillMaxSize())
+                Icon(painterResource(R.drawable.ic_notebook), null, Modifier.padding(9.dp), tint = Color(0xFF202124))
+            }
+            Text(
+                notebook.title, Modifier.weight(1f).padding(horizontal = 14.dp),
+                style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (notebook.favorite) Icon(painterResource(R.drawable.ic_star), null, tint = MaterialTheme.colorScheme.primary)
+            menu()
+        }
+        return
+    }
     Surface(
         color = notebookCoverColor(notebook.coverColor),
         contentColor = Color(0xFF202124),
-        shape = RoundedCornerShape(10.dp),
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().aspectRatio(0.76f),
+        shape = RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp, topEnd = 14.dp, bottomEnd = 14.dp),
+        shadowElevation = if (effects) 3.dp else 0.dp,
+        modifier = Modifier.fillMaxWidth().aspectRatio(0.78f),
     ) {
-        Box(
-            Modifier.clickable(role = Role.Button, onClick = onOpen)
-                .semantics { contentDescription = openDescription },
-        ) {
+        Box(open) {
             CoverPatternOverlay(notebook.coverPattern, Modifier.fillMaxSize())
-            NotebookBinding(Modifier.align(Alignment.CenterStart).width(34.dp).fillMaxHeight())
-            Surface(
-                color = Color(0xFFE9A092),
-                shape = RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp),
-                modifier = Modifier.align(Alignment.TopCenter).size(width = 48.dp, height = 22.dp),
-            ) {}
-            Column(modifier = Modifier.padding(start = 28.dp, top = 14.dp, end = 14.dp, bottom = 16.dp)) {
+            if (effects) NotebookBinding(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight())
+            Column(modifier = Modifier.padding(start = if (effects) 25.dp else 12.dp, end = 4.dp, bottom = 18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (notebook.favorite) Text("★", color = Color(0xFFE07B67))
+                    if (notebook.favorite) Icon(painterResource(R.drawable.ic_star), null, Modifier.size(22.dp))
                     Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = onActions,
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = actionsDescription
-                            },
-                    ) {
-                        Text("•••")
-                    }
+                    menu()
                 }
                 Spacer(Modifier.weight(1f))
                 Surface(
                     color = Color(0xFFFDFBF7),
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = 9.dp).heightIn(min = 66.dp),
                 ) {
                     Text(
                         text = notebook.title,
@@ -324,7 +449,7 @@ private fun NotebookCover(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -374,8 +499,17 @@ private fun NotebookActionSheet(
 
 @Composable
 private fun ActionButton(label: Int, onClick: () -> Unit) {
+    val icon = when (label) {
+        R.string.restore -> R.drawable.ic_undo
+        R.string.delete_permanently, R.string.move_to_trash -> R.drawable.ic_trash
+        R.string.rename -> R.drawable.ic_pencil
+        R.string.favorite, R.string.remove_favorite -> R.drawable.ic_star
+        else -> R.drawable.ic_close
+    }
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(label))
+        Icon(painterResource(icon), null)
+        Spacer(Modifier.width(14.dp))
+        Text(stringResource(label), Modifier.weight(1f))
     }
 }
 
@@ -433,17 +567,13 @@ private fun DeleteNotebookDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
 @Composable
 private fun NotebookBinding(modifier: Modifier) {
     Canvas(modifier) {
-        repeat(4) { index ->
-            val centerY = size.height * (0.2f + index * 0.2f)
-            drawArc(
-                color = Color(0xFFFDFBF7),
-                startAngle = 70f,
-                sweepAngle = 220f,
-                useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(-size.width * 0.15f, centerY - 13.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(26.dp.toPx(), 26.dp.toPx()),
-                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
-            )
+        drawRect(Color.Black.copy(alpha = 0.07f))
+        val count = (size.height / 26.dp.toPx()).toInt().coerceIn(5, 14)
+        repeat(count) { index ->
+            val y = size.height * (index + 0.5f) / count
+            val hole = androidx.compose.ui.geometry.Offset(13.dp.toPx(), y)
+            drawCircle(Color(0x80212121), 4.dp.toPx(), hole)
+            drawLine(Color(0xFFFDFBF7), androidx.compose.ui.geometry.Offset(0f, y), hole, 3.dp.toPx(), StrokeCap.Round)
         }
     }
 }

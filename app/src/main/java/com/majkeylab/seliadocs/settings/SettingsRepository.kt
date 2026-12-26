@@ -47,7 +47,14 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             highlighterWidth = preferences[Keys.highlighterWidth] ?: 22f,
             penColorArgb = preferences[Keys.penColorArgb] ?: 0xFF202124.toInt(),
             highlighterColorArgb = preferences[Keys.highlighterColorArgb] ?: 0x66FFD54F,
-            fingerDrawing = preferences[Keys.fingerDrawing] ?: false,
+            fingerDrawing = preferences[Keys.fingerDrawing] ?: true,
+            toolDock = enumValue(preferences[Keys.toolDock], ToolDock.AUTO),
+            paperEffects = preferences[Keys.paperEffects] ?: true,
+            paperGuides = preferences[Keys.paperGuides] ?: true,
+            paperNumbers = preferences[Keys.paperNumbers] ?: true,
+            swipePages = preferences[Keys.swipePages] ?: true,
+            quickTools = preferences[Keys.quickTools] ?: true,
+            libraryList = preferences[Keys.libraryList] ?: false,
             defaultCoverColor =
                 enumValue(preferences[Keys.defaultCoverColor], CoverColor.PERIWINKLE),
             defaultCoverPattern =
@@ -78,6 +85,13 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
         preferences[Keys.penColorArgb] = value.penColorArgb
         preferences[Keys.highlighterColorArgb] = value.highlighterColorArgb
         preferences[Keys.fingerDrawing] = value.fingerDrawing
+        preferences[Keys.toolDock] = value.toolDock.name
+        preferences[Keys.paperEffects] = value.paperEffects
+        preferences[Keys.paperGuides] = value.paperGuides
+        preferences[Keys.paperNumbers] = value.paperNumbers
+        preferences[Keys.swipePages] = value.swipePages
+        preferences[Keys.quickTools] = value.quickTools
+        preferences[Keys.libraryList] = value.libraryList
         preferences[Keys.defaultCoverColor] = value.defaultCoverColor.name
         preferences[Keys.defaultCoverPattern] = value.defaultCoverPattern.name
         preferences[Keys.defaultPaper] = value.defaultPaper.name
@@ -128,6 +142,13 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
         val penColorArgb = intPreferencesKey("pen_color_argb")
         val highlighterColorArgb = intPreferencesKey("highlighter_color_argb")
         val fingerDrawing = booleanPreferencesKey("finger_drawing")
+        val toolDock = stringPreferencesKey("tool_dock")
+        val paperEffects = booleanPreferencesKey("paper_effects")
+        val paperGuides = booleanPreferencesKey("paper_guides")
+        val paperNumbers = booleanPreferencesKey("paper_numbers")
+        val swipePages = booleanPreferencesKey("swipe_pages")
+        val quickTools = booleanPreferencesKey("quick_tools")
+        val libraryList = booleanPreferencesKey("library_list")
         val defaultCoverColor = stringPreferencesKey("default_cover_color")
         val defaultCoverPattern = stringPreferencesKey("default_cover_pattern")
         val defaultPaper = stringPreferencesKey("default_paper")

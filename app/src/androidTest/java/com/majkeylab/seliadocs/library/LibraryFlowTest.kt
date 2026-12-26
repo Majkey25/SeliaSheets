@@ -52,6 +52,31 @@ class LibraryFlowTest {
     @get:Rule val appReady = com.majkeylab.seliadocs.readyAppRule(rule)
 
     @Test
+    fun favoritesFilterAndListViewOpenTheSameNotebook() {
+        val settings = SettingsRepository.create(rule.activity.application)
+        val previous = runBlocking { settings.settings.first().libraryList }
+        try {
+            runBlocking { settings.update { it.copy(libraryList = false) } }
+            rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("List view")).fetchSemanticsNodes().isNotEmpty() }
+            val title = "Botany ${System.nanoTime()}"
+            createNotebook(title)
+            openActions(title, "Favorite")
+            rule.onNodeWithText("Favorite").performClick()
+            rule.onNodeWithTag("favorites-filter").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("library-layout").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Cover view")).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithContentDescription("Open $title").performClick()
+            rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("page-paper").assertIsDisplayed() }.isSuccess }
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("favorites-filter").assertIsSelected() }.isSuccess }
+            rule.onNodeWithContentDescription("Open $title").assertIsDisplayed()
+        } finally {
+            runBlocking { settings.update { it.copy(libraryList = previous) } }
+        }
+    }
+
+    @Test
     fun createAndTrashNotebook() {
         val title = "Physics ${System.nanoTime()}"
         createNotebook(title)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
@@ -90,6 +91,7 @@ internal fun SeliaDocsApp(
     var introductionOpen by rememberSaveable { mutableStateOf(false) }
     var introductionDismissed by rememberSaveable { mutableStateOf(false) }
     var libraryGeneration by rememberSaveable { mutableStateOf(0L) }
+    val libraryState = rememberSaveableStateHolder()
     LaunchedEffect(settings.recognitionLanguage) {
         rootRecognitionModelManager.select(settings.recognitionLanguage)
     }
@@ -153,6 +155,7 @@ internal fun SeliaDocsApp(
                 requestedPageId = null
                 backupOpen = false
                 settingsOpen = false
+                libraryState.removeState(libraryGeneration)
                 libraryGeneration++
             },
         )
@@ -185,11 +188,12 @@ internal fun SeliaDocsApp(
                         scope.launch { rootRecognitionModelManager.delete(language) }
                     },
                 )
-            notebookId == null -> {
+            notebookId == null -> libraryState.SaveableStateProvider(libraryGeneration) {
                 val libraryViewModel: LibraryViewModel = viewModel()
                 LibraryScreen(
                     viewModel = libraryViewModel,
                     settings = settings,
+                    onUpdateSettings = updateSettings,
                     onOpenNotebook = { id ->
                         openingNotebook = if (settings.pageTransition) libraryViewModel.state.value.notebooks.firstOrNull { it.id == id } else null
                         requestedPageId = null

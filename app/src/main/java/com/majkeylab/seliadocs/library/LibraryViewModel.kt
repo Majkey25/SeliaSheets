@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -40,6 +41,8 @@ internal class LibraryViewModel(
     private val query = MutableStateFlow("")
     private val trash = MutableStateFlow(false)
     private val failed = MutableStateFlow(false)
+    private val createdId = MutableStateFlow<String?>(null)
+    val createdNotebook = createdId.asStateFlow()
     private val activeNotebooks = repository.observeNotebooks()
     private val trashedNotebooks = repository.observeNotebooks(trash = true)
 
@@ -58,12 +61,13 @@ internal class LibraryViewModel(
                 didFail,
             ->
                 val visible = if (showTrash) trashed else active
+                val term = search.trim()
                 LibraryUiState(
                     query = search,
                     trash = showTrash,
                     notebooks =
-                        visible.filter { notebook ->
-                            notebook.title.contains(search.trim(), ignoreCase = true)
+                        if (term.isEmpty()) visible else visible.filter { notebook ->
+                            notebook.title.contains(term, ignoreCase = true)
                         },
                     failed = didFail,
                 )
@@ -79,8 +83,12 @@ internal class LibraryViewModel(
     }
 
     fun createNotebook(request: CreateNotebookRequest) = mutate {
-        repository.createNotebook(request)
+        createdId.value = repository.createNotebook(request)
         query.value = ""
+    }
+
+    fun notebookShown(id: String) {
+        createdId.compareAndSet(id, null)
     }
 
     fun setFavorite(id: String, favorite: Boolean) = mutate {

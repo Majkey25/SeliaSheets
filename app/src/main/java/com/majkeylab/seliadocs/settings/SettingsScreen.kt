@@ -128,6 +128,46 @@ internal fun SettingsScreen(
             }
             item {
                 SettingsGroup(
+                    title = stringResource(R.string.workspace_settings),
+                    summary = stringResource(R.string.workspace_summary),
+                    icon = R.drawable.ic_workspace,
+                ) {
+                    ChoiceSetting(
+                        label = stringResource(R.string.toolbar_position),
+                        values = ToolDock.entries,
+                        selected = settings.toolDock,
+                        valueLabel = {
+                            stringResource(when (it) {
+                                ToolDock.AUTO -> R.string.dock_auto
+                                ToolDock.TOP -> R.string.dock_top
+                                ToolDock.BOTTOM -> R.string.dock_bottom
+                            })
+                        },
+                        onSelect = { dock -> onUpdate { it.copy(toolDock = dock) } },
+                    )
+                    SwitchSetting(stringResource(R.string.quick_tools), settings.quickTools, "settings-quick_tools") { enabled ->
+                        onUpdate { it.copy(quickTools = enabled) }
+                    }
+                    SwitchSetting(stringResource(R.string.swipe_pages), settings.swipePages, "settings-swipe_pages") { enabled ->
+                        onUpdate { it.copy(swipePages = enabled) }
+                    }
+                    SwitchSetting(stringResource(R.string.paper_effects), settings.paperEffects, "settings-paper_effects") { enabled ->
+                        onUpdate { it.copy(paperEffects = enabled) }
+                    }
+                    SwitchSetting(stringResource(R.string.paper_guides), settings.paperGuides, "settings-paper_guides") { enabled ->
+                        onUpdate { it.copy(paperGuides = enabled) }
+                    }
+                    SwitchSetting(stringResource(R.string.paper_numbers), settings.paperNumbers, "settings-paper_numbers") { enabled ->
+                        onUpdate { it.copy(paperNumbers = enabled) }
+                    }
+                    SwitchSetting(stringResource(R.string.library_list), settings.libraryList, "settings-library_list") { enabled ->
+                        onUpdate { it.copy(libraryList = enabled) }
+                    }
+                    InfoText(stringResource(R.string.workspace_hint))
+                }
+            }
+            item {
+                SettingsGroup(
                     title = stringResource(R.string.settings_drawing),
                     summary = stringResource(R.string.drawing_summary),
                     icon = R.drawable.ic_stylus,
@@ -244,7 +284,7 @@ private fun NavigationSetting(title: String, summary: String, onClick: () -> Uni
                 .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -410,7 +450,7 @@ private fun SettingsGroup(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

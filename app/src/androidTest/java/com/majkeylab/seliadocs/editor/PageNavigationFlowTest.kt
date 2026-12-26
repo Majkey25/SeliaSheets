@@ -10,11 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.WindowSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +44,9 @@ import com.majkeylab.seliadocs.ui.SeliaDocsTheme
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import com.majkeylab.seliadocs.settings.SettingsRepository
+import com.majkeylab.seliadocs.settings.DefaultTool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -63,6 +68,33 @@ class PageNavigationFlowTest {
 
         assertEquals(0, previous.get())
         assertEquals(1, next.get())
+    }
+
+    @Test
+    fun hiddenGuidesAndDisabledPageTurnsKeepInkAndTheCurrentPage() {
+        val next = AtomicInteger()
+        val committed = AtomicInteger()
+        renderPage(
+            AtomicInteger(), next, fingerDrawing = true, committed = committed,
+            display = PaperDisplay(effects = false, guides = false, numbers = false, swipePages = false),
+        )
+        rule.onNodeWithTag("paper-page-number").assertDoesNotExist()
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            swipe(Offset(width * 0.8f, centerY), Offset(width * 0.2f, centerY), 250)
+        }
+        rule.waitUntil(5_000) { committed.get() == 1 }
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            down(0, Offset(width * 0.8f, centerY))
+            down(1, Offset(width * 0.8f, centerY + 50f))
+            updatePointerTo(0, Offset(width * 0.2f, centerY))
+            updatePointerTo(1, Offset(width * 0.2f, centerY + 50f))
+            move()
+            up(1)
+            up(0)
+        }
+        rule.waitForIdle()
+        assertEquals(1, committed.get())
+        assertEquals(0, next.get())
     }
 
     @Test
@@ -401,12 +433,65 @@ class PageNavigationFlowTest {
     @Test
     fun expandedEditorCanEnableAndSaveFingerAnnotations() = assertFingerAnnotation(widthDp = 1280)
 
-    private fun assertFingerAnnotation(widthDp: Int) {
+    @Test
+    fun aFingerStrokeWithThePenIsVisibleAfterReopening() = withFingerDefaults {
+        val title = openEditor(360)
+        val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
+        val page = runBlocking {
+            val book = repository.getAllNotebooks().single { it.title == title }
+            repository.getPages(book.id).single()
+        }
+        fun hasBlueInk(): Boolean {
+            val pixels = rule.onNodeWithTag("page-paper").captureToImage().toPixelMap()
+            val x = pixels.width / 2
+            return (pixels.height * 2 / 5 until pixels.height * 3 / 5).any { y ->
+                val color = pixels[x, y]
+                color.blue - color.red > 0.3f
+            }
+        }
+        rule.onNodeWithTag("finger-mode").assertIsOn()
+        assertEquals(false, hasBlueInk())
+        rule.onNodeWithTag("page-paper").performTouchInput {
+            swipe(Offset(width * 0.3f, centerY), Offset(width * 0.7f, centerY), 420)
+        }
+        rule.waitUntil(10_000) { runBlocking { repository.getStrokes(page.id).size == 1 } }
+        val stroke = runBlocking { repository.getStrokes(page.id).single() }
+        assertEquals(BrushKind.RESPONSIVE_PEN.name, stroke.brushKind)
+        assertEquals(InputToolType.TOUCH, stroke.toInkStroke().inputs[0].toolType)
+        rule.waitUntil(5_000) { hasBlueInk() }
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Open $title")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Open $title").performClick()
+        rule.waitUntil(10_000) { runCatching { hasBlueInk() }.getOrDefault(false) }
+    }
+
+    private fun withFingerDefaults(block: () -> Unit) {
+        val settings = SettingsRepository.create(rule.activity.application)
+        val previous = runBlocking { settings.settings.first() }
+        try {
+            runBlocking {
+                settings.update { it.copy(fingerDrawing = true, quickTools = true, defaultTool = DefaultTool.PEN,
+                    penColorArgb = 0xFF3156D9.toInt(), penWidth = 6f) }
+            }
+            block()
+        } finally {
+            runBlocking {
+                settings.update { it.copy(fingerDrawing = previous.fingerDrawing, quickTools = previous.quickTools,
+                    defaultTool = previous.defaultTool, penColorArgb = previous.penColorArgb, penWidth = previous.penWidth) }
+            }
+        }
+    }
+
+    private fun assertFingerAnnotation(widthDp: Int) = withFingerDefaults {
         val title = openEditor(widthDp)
         val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
         val notebook = runBlocking { repository.getAllNotebooks().single { it.title == title } }
         val page = runBlocking { repository.getPages(notebook.id).single() }
 
+        rule.onNodeWithTag("finger-mode").assertIsOn().performClick()
+        rule.waitUntil(5_000) {
+            rule.runOnIdle { rule.activity.window.decorView.findInkCanvas()?.fingerDrawing == false }
+        }
         rule.onNodeWithContentDescription("More options").performClick()
         rule.onNodeWithText("Draw with finger").assertIsOff().performClick()
         rule.onNodeWithText("Draw with finger").assertDoesNotExist()
@@ -459,6 +544,7 @@ class PageNavigationFlowTest {
         eraseFinished: AtomicInteger = AtomicInteger(),
         lassoFinished: AtomicInteger = AtomicInteger(),
         pageTransitionEnabled: Boolean = false,
+        display: PaperDisplay = PaperDisplay(),
         pageProvider: () -> PageEntity = {
             PageEntity("page", "notebook", pageNumber - 1, PaperTemplate.RULED.name, 595, 842)
         },
@@ -469,6 +555,7 @@ class PageNavigationFlowTest {
                 val selectedTool = toolProvider()
                 PageCanvas(
                     page = page,
+                    display = display,
                     pageNumber = page.pageIndex + 1,
                     pageCount = pageCount,
                     strokes = emptyList(),

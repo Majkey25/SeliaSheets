@@ -9,6 +9,8 @@ import com.majkeylab.seliadocs.recognition.RecognitionLanguage
 
 internal enum class DefaultTool { PEN, PENCIL, HIGHLIGHTER }
 
+internal enum class ToolDock { AUTO, TOP, BOTTOM }
+
 internal enum class AppTheme { SYSTEM, LIGHT, DARK }
 
 internal val PEN_WIDTH_RANGE = 1f..32f
@@ -20,7 +22,14 @@ internal data class AppSettings(
     val highlighterWidth: Float = 22f,
     val penColorArgb: Int = 0xFF202124.toInt(),
     val highlighterColorArgb: Int = 0x66FFD54F,
-    val fingerDrawing: Boolean = false,
+    val fingerDrawing: Boolean = true,
+    val toolDock: ToolDock = ToolDock.AUTO,
+    val paperEffects: Boolean = true,
+    val paperGuides: Boolean = true,
+    val paperNumbers: Boolean = true,
+    val swipePages: Boolean = true,
+    val quickTools: Boolean = true,
+    val libraryList: Boolean = false,
     val defaultCoverColor: CoverColor = CoverColor.PERIWINKLE,
     val defaultCoverPattern: CoverPattern = CoverPattern.SOLID,
     val defaultPaper: PaperTemplate = PaperTemplate.RULED,
