@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+
+test("ink compaction retains taps, pressure transitions, corners and reversals",()=>{
+  const points=[[0,0,.4],[1,0,.5],[2,0,.4],[1,0,.4],[1,2,.4]];
+  for(const sample of [points,points.slice(0,1),points.slice(0,2)])assert.deepEqual(compactInk(sample),sample);
+  const trace=Array.from({length:2400},(_,i)=>[i/3,120+30*Math.sin(i/50),.55]);
+  const result=compactInk(trace);
+  assert.ok(result.length<trace.length/4);
+  assert.equal(result[0],trace[0]);
+  assert.equal(result.at(-1),trace.at(-1));
+  let i=1;
+  for(const [x,y] of trace){
+    while(result[i][0]<x)i++;
+    const [a,b]=result[i-1],[c,d]=result[i];
+    assert.ok(Math.abs((x-a)*(d-b)-(y-b)*(c-a))/Math.hypot(c-a,d-b)<=.100001);
+  }
+});
 
 test("an editable copy includes only the selected book, even when titles match",async()=>{
   const library=createLibrary(),first=library.books[0],second=createBook(first.title);
@@ -81,6 +97,26 @@ test("merge copies notebook and page IDs without mutating either input",()=>{
   const a=appendBackup(base,copy);
   assert.deepEqual(base,copy);assert.equal(a.books.length,2);
   assert.notEqual(a.books[0].id,a.books[1].id);assert.notEqual(a.books[0].pages[0].id,a.books[1].pages[0].id);
+});
+
+test("a full archive can replace only an empty starter when it would not fit",async()=>{
+  const source=createLibrary();
+  source.books=Array.from({length:200},(_,i)=>createBook("Notes "+i));
+  source.books.at(-1).pages[0].text="Last page";
+  const archive=await readBackup(makeBackup(source));
+  const restored=appendBackup(createLibrary(),archive);
+  assert.equal(restored.books.length,200);
+  assert.equal(restored.books.at(-1).pages[0].text,"Last page");
+  assert.notEqual(restored.books[0].id,archive.books[0].id);
+  for(const field of [{text:"Notes"},{title:"Updated"},{pattern:"grid"},{pdfImage:"data:image/jpeg;base64,AA=="},{strokes:[{color:"#123456",points:[[5,9,.5]]}]}]){
+    const existing=createLibrary();
+    Object.assign(existing.books[0].pages[0],field);
+    const before=structuredClone(existing);
+    assert.throws(()=>appendBackup(existing,archive),/Not enough space/);
+    assert.deepEqual(existing,before);
+  }
+  archive.books.pop();
+  assert.equal(appendBackup(createLibrary(),archive).books.length,200);
 });
 
 test("existing backups and raster PDF pages remain editable across restore", async()=>{

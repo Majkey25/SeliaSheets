@@ -28,6 +28,7 @@ import com.majkeylab.seliadocs.data.PAGE_TEXT_TOP
 import com.majkeylab.seliadocs.data.PdfSourceEntity
 import com.majkeylab.seliadocs.data.pageTextLayout
 import com.majkeylab.seliadocs.pdf.fitPdfRenderSize
+import com.majkeylab.seliadocs.pdf.PdfRenderSize
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -38,16 +39,31 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 private const val MAX_IMAGE_DECODE_DIMENSION = 4_096
-// Page units are 1/72 inch. Two pixels per unit keep at least 144 dpi, enough to read a photographed whiteboard.
+// Aim for 144 dpi on a 72-point page when the document budget allows it.
 private const val EXPORT_PIXELS_PER_POINT = 2f
 private const val MAX_IMAGE_DECODE_PIXELS = 16L * 1_024 * 1_024
 // PdfDocument holds every drawn photo until the file is written. This keeps them within 256 MB together.
 private const val MAX_DOCUMENT_IMAGE_PIXELS = 64L * 1_024 * 1_024
 
+// Reserve all photos and full-size backgrounds before spending pixels on sharper text.
+// Prefer consistent resolution across the notebook to making only the first pages sharp.
+internal fun exportPdfBackgroundSizes(pages: List<PdfRenderSize>, photoPixels: Long): List<PdfRenderSize> {
+    val base = pages.map { fitPdfRenderSize(it.width, it.height) }
+    val target = base.map { fitPdfRenderSize(it.width * 2, it.height * 2) }
+    return if (target.sumOf { it.width.toLong() * it.height } <= MAX_DOCUMENT_IMAGE_PIXELS - photoPixels) target else base
+}
+
+internal fun photoPixelShare(count: Int, backgrounds: List<PdfRenderSize> = emptyList()): Long {
+    val reserved = backgrounds.sumOf { it.width.toLong() * it.height }
+    // Long PDFs can exhaust the target at 1x. Keep one decode budget for all photos
+    // together so a single photographed page stays legible in a long notebook.
+    return (MAX_DOCUMENT_IMAGE_PIXELS - reserved).coerceAtLeast(MAX_IMAGE_DECODE_PIXELS) / count.coerceAtLeast(1)
+}
+
 /** Shares the photo budget of a document, but never drops below one pixel per page unit. */
-internal fun exportImagePixels(imageCount: Int, widthPoints: Float, heightPoints: Float): Long =
+internal fun exportImagePixels(share: Long, widthPoints: Float, heightPoints: Float): Long =
     maxOf(
-        MAX_DOCUMENT_IMAGE_PIXELS / imageCount.coerceAtLeast(1),
+        share,
         // Decoding halves the size at each step, so four times the wanted pixels is the smallest safe limit.
         4L * ceil(widthPoints).toLong().coerceAtLeast(1L) * ceil(heightPoints).toLong().coerceAtLeast(1L),
     )
@@ -64,6 +80,42 @@ internal fun imageSampleSize(width: Int, height: Int, targetWidth: Int, targetHe
         sample *= 2
     }
     return sample
+}
+
+internal data class PhotoSample(val sampleSize: Int, val pixels: Long)
+
+internal data class PhotoBounds(val width: Int, val height: Int, val widthPoints: Float, val heightPoints: Float) {
+    fun plan(share: Long, limit: Long) = planPhotoSample(width, height, widthPoints, heightPoints, share, limit)
+}
+
+internal fun planDocumentPhotos(
+    photos: Map<String, PhotoBounds>,
+    backgrounds: List<PdfRenderSize>,
+    limit: Long = MAX_IMAGE_DECODE_PIXELS,
+): Map<String, PhotoSample> {
+    val originalShare = photoPixelShare(photos.size)
+    val original = photos.mapValues { it.value.plan(originalShare, limit) }
+    val basePixels = backgrounds.sumOf { it.width.toLong() * it.height }
+    if (basePixels + original.values.sumOf { it.pixels } <= MAX_DOCUMENT_IMAGE_PIXELS) return original
+    val reducedShare = photoPixelShare(photos.size, backgrounds)
+    return photos.mapValues { it.value.plan(reducedShare, limit) }
+}
+
+internal fun planPhotoSample(
+    width: Int,
+    height: Int,
+    widthPoints: Float,
+    heightPoints: Float,
+    share: Long,
+    decodeLimit: Long = MAX_IMAGE_DECODE_PIXELS,
+): PhotoSample {
+    fun target(points: Float) = ceil(points * EXPORT_PIXELS_PER_POINT).toInt().coerceIn(1, MAX_IMAGE_DECODE_DIMENSION)
+    val sample = imageSampleSize(
+        width, height, target(widthPoints), target(heightPoints),
+        minOf(decodeLimit, exportImagePixels(share, widthPoints, heightPoints)),
+    )
+    fun sampled(pixels: Int) = (pixels.toLong() + sample - 1) / sample
+    return PhotoSample(sample, sampled(width) * sampled(height))
 }
 
 internal suspend fun withPdfExportSnapshot(
@@ -152,7 +204,16 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         val strokesByPage = content.strokes.groupBy { it.pageId }
         val elementsByPage = content.elements.groupBy { it.pageId }
         val blocksByPage = content.blocks.groupBy { it.pageId }
-        val imageCount = content.elements.count { it.kind == ElementKind.IMAGE.name }
+        val backgrounds = content.pages.filter { it.pdfSourceId != null }
+        val images = content.elements.filter { it.kind == ElementKind.IMAGE.name && it.assetId != null }
+        val base = backgrounds.map { fitPdfRenderSize(it.widthPoints, it.heightPoints) }
+        val bounds = images.associate { image ->
+            currentCoroutineContext().ensureActive()
+            image.id to photoBounds(image)
+        }
+        val photos = planDocumentPhotos(bounds, base, maxImageDecodePixels)
+        val sizes = exportPdfBackgroundSizes(base, photos.values.sumOf { it.pixels })
+        val sizeByPage = backgrounds.indices.associate { backgrounds[it].id to sizes[it] }
         val document = PdfDocument()
         var documentFailure: Throwable? = null
         try {
@@ -171,7 +232,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                 try {
                     background =
                         page.pdfSourceId?.let(pdfSources::get)?.let { source ->
-                            val size = fitPdfRenderSize(page.widthPoints, page.heightPoints)
+                            val size = sizeByPage.getValue(page.id)
                             renderPdfPage(source, page, size.width, size.height)
                         }
                     currentCoroutineContext().ensureActive()
@@ -182,7 +243,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
                         elementsByPage[page.id].orEmpty(),
                         blocksByPage[page.id].orEmpty(),
                         background,
-                        imageCount,
+                        photos,
                     )
                 } catch (failure: Throwable) {
                     pageFailure = failure
@@ -217,7 +278,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         elements: List<ElementEntity>,
         blocks: List<BlockEntity>,
         pdfBackground: android.graphics.Bitmap?,
-        documentImageCount: Int = 1,
+        photos: Map<String, PhotoSample> = emptyMap(),
     ) {
         canvas.drawColor(Color.rgb(255, 254, 250))
         drawPaper(canvas, page)
@@ -230,7 +291,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
             )
         }
         drawPageText(canvas, page, blocks)
-        elements.sortedBy(ElementEntity::zIndex).forEach { element -> drawElement(canvas, element, documentImageCount) }
+        elements.sortedBy(ElementEntity::zIndex).forEach { element -> drawElement(canvas, element, photos[element.id]) }
         val renderer = CanvasStrokeRenderer.create()
         strokes.sortedBy { it.zIndex }.forEach { stroke ->
             renderer.draw(canvas, stroke.toInkStroke(), Matrix())
@@ -253,7 +314,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         canvas.restoreToCount(saved)
     }
 
-    private fun drawElement(canvas: Canvas, element: ElementEntity, documentImageCount: Int) {
+    private fun drawElement(canvas: Canvas, element: ElementEntity, photo: PhotoSample?) {
         val kind = runCatching { ElementKind.valueOf(element.kind) }.getOrNull() ?: return
         val saved = canvas.save()
         canvas.rotate(
@@ -264,7 +325,7 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         when (kind) {
             ElementKind.TEXT -> drawText(canvas, element.text.orEmpty(), element, 0f)
             ElementKind.MATH -> drawText(canvas, element.resultText.orEmpty(), element, 8f)
-            ElementKind.IMAGE -> drawImage(canvas, element, documentImageCount)
+            ElementKind.IMAGE -> drawImage(canvas, element, photo)
             ElementKind.SHAPE -> drawShape(canvas, element)
             ElementKind.HIGHLIGHT, ElementKind.UNDERLINE, ElementKind.STRIKEOUT -> {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = element.colorArgb ?: 0x66FFD54F }
@@ -302,35 +363,19 @@ internal class PdfExporter(private val assets: AssetStore, private val maxImageD
         canvas.restoreToCount(saved)
     }
 
-    private fun drawImage(canvas: Canvas, element: ElementEntity, documentImageCount: Int) {
-        val id = element.assetId ?: return
-        val file = assets.file(id)
+    private fun photoBounds(element: ElementEntity): PhotoBounds {
+        val file = assets.file(requireNotNull(element.assetId))
         require(file.isFile) { "Image asset missing" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Image asset is corrupt")
-        val targetWidth =
-            minOf(
-                ceil(element.width * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
-                MAX_IMAGE_DECODE_DIMENSION,
-            )
-        val targetHeight =
-            minOf(
-                ceil(element.height * EXPORT_PIXELS_PER_POINT).toInt().coerceAtLeast(1),
-                MAX_IMAGE_DECODE_DIMENSION,
-            )
-        val sample =
-            imageSampleSize(
-                bounds.outWidth,
-                bounds.outHeight,
-                targetWidth,
-                targetHeight,
-                maxPixels = minOf(
-                    maxImageDecodePixels,
-                    exportImagePixels(documentImageCount, element.width, element.height),
-                ),
-            )
-        val bitmap = decodeOrientedImage(file, sample)
+        return PhotoBounds(bounds.outWidth, bounds.outHeight, element.width, element.height)
+    }
+
+    private fun drawImage(canvas: Canvas, element: ElementEntity, photo: PhotoSample?) {
+        val id = element.assetId ?: return
+        val sample = photo ?: photoBounds(element).plan(MAX_DOCUMENT_IMAGE_PIXELS, maxImageDecodePixels)
+        val bitmap = decodeOrientedImage(assets.file(id), sample.sampleSize)
         try {
             val scale = minOf(element.width / bitmap.width, element.height / bitmap.height)
             val width = bitmap.width * scale

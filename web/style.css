@@ -83,6 +83,7 @@ nav button:before{content:"";flex:none;width:20px;height:26px;border-radius:2px 
 .unbound .paper{padding:0;background:transparent}
 .sheet canvas,.sheet textarea,.printedText,.sheet img{position:absolute;inset:0;width:100%;height:100%}
 .sheet img{object-fit:contain}
+.sheet img.printedInk{object-fit:fill}
 .sheet canvas{touch-action:none;cursor:crosshair;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 #live{pointer-events:none}
 .sheet[data-mode=type] canvas,.sheet[data-mode=pan] canvas,.sheet[data-mode=pan] textarea{pointer-events:none}

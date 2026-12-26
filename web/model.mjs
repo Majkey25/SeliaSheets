@@ -72,7 +72,20 @@ export function appendBackup(local, imported) {
     book.id=uid();
     for (const page of book.pages) page.id=uid();
   }
-  const merged = validate({...local,books:[...local.books,...copy.books]});
+  const merged = {...local,books:[...local.books,...copy.books]};
+  // A fresh installation always has a starter page. Do not count it against a full backup.
+  if(merged.books.length>200 || encodedSize(merged)>MAX_BACKUP_BYTES){
+    const [book]=local.books, [page]=book.pages;
+    if(local.books.length===1 && book.title==="My notebook" && book.pages.length===1 &&
+       page.title==="Page 1" && !page.text && page.pattern==="ruled" && !page.pdfImage && !page.strokes.length){
+      makeBackup(copy);
+      return copy;
+    }
+    throw new Error("Not enough space to add this backup. Export your current notebooks before freeing space.");
+  }
+  let points=0;
+  for(const book of merged.books)for(const page of book.pages)for(const stroke of page.strokes)points+=stroke.points.length;
+  if(points>MAX_POINTS)throw new Error("The combined notebooks exceed the ink limit. Back up your work before freeing space.");
   makeBackup(merged);
   return merged;
 }
@@ -101,6 +114,28 @@ export function drawStroke(ctx,{color,points,scale=1,marker=false}) {
       ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     }
   } finally { if (marker) ctx.globalAlpha=1; }
+}
+
+// A short window keeps work linear even on long scribbles. Fit against the original
+// samples so successive reductions cannot accumulate error or erase a pressure change.
+export function compactInk(points) {
+  if(points.length<3)return points;
+  const kept=[points[0]];
+  let start=0;
+  for(let end=2;end<points.length;end++){
+    const a=points[start], b=points[end];
+    let fits=end-start<=32 && a[2]===b[2] && a[2]===points[end-1][2];
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    let projection=0;
+    for(let i=start+1;fits && i<end;i++){
+      const p=points[i],next=(p[0]-a[0])*dx+(p[1]-a[1])*dy;
+      fits=next>=projection && next<=dx*dx+dy*dy && distanceSq(p,a,b)<=0.01;
+      projection=next;
+    }
+    if(!fits){start=end-1;kept.push(points[start]);}
+  }
+  kept.push(points.at(-1));
+  return kept;
 }
 
 function distanceSq([x,y],[a,b],[c,d]) {

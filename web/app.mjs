@@ -1,5 +1,5 @@
 import "./icons.mjs";
-import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,backupBudget,encodedSize} from "./model.mjs";
+import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,backupBudget,encodedSize} from "./model.mjs";
 import {loadEraser,startEraser} from "./eraser.mjs";
 let eraserKernel;
 loadEraser().then(kernel=>{eraserKernel=kernel;});
@@ -8,8 +8,12 @@ const DB="SeliaSheets-web";
 let importing=false;
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let db, library, bookId, pageId, mode="ink", live, drawFrame, saveTimer, saving=false,dirty=false, revision=0, storageBlocked=false;
+let storageWarning;
 function status(message,error=false){
-  if(storageBlocked && !error) return;
+  if(storageBlocked){
+    if(!error)return;
+    message=storageWarning+" "+message;
+  }
   $("status").textContent=message;
   $("status").classList.toggle("error",error);
 }
@@ -105,17 +109,22 @@ function readLocal(){
     req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
   });
 }
-function writeLocal(snapshot){
+class StaleRevision extends Error {}
+function writeLocal(snapshot,writeId){
   return new Promise((resolve,reject)=>{
     const tx=db.transaction("library","readwrite"),store=tx.objectStore("library");
     const req=store.get("current");
     let conflict=false;
     req.onsuccess=()=>{
-      if ((req.result?.revision??0)!==revision){conflict=true;tx.abort();return;}
-      store.put({revision:revision+1,library:snapshot},"current");
+      // The first transaction may have committed just before the connection closed.
+      if(req.result?.writeId===writeId && req.result.revision===revision+1)return;
+      if((req.result?.revision??0)!==revision){conflict=true;tx.abort();return;}
+      store.put({revision:revision+1,writeId,library:snapshot},"current");
     };
     tx.oncomplete=()=>{revision++;resolve();};
-    tx.onabort=()=>reject(new Error(conflict?"Another tab changed the library. Export this tab's notes before reloading.":"Could not save. Export a backup before closing."));
+    tx.onabort=()=>reject(conflict
+      ? new StaleRevision("Another tab changed the library. Export this tab's notes before reloading.")
+      : new Error("Could not save. Export a backup before closing."));
   });
 }
 async function save(){
@@ -128,12 +137,24 @@ async function save(){
     // IndexedDB snapshots the value at put(). Edits during an active write need just one follow-up.
     while(dirty){
       dirty=false;
-      await writeLocal(library);
+      const writeId=crypto.randomUUID();
+      try{
+        await writeLocal(library,writeId);
+      }catch(error){
+        if(error instanceof StaleRevision)throw error;
+        // A suspended mobile tab can lose its connection. Retry once, still checking the revision.
+        db.close();
+        db=await openDB();
+        await writeLocal(library,writeId);
+      }
     }
     if(!saveTimer)status("Saved locally");
   } catch(e) {
+    storageWarning=e instanceof StaleRevision?e.message:"Could not save. Export a backup before closing.";
+    status(storageWarning,true);
     storageBlocked=true;
-    status(e.message,true);
+    $("workspace").inert=true;
+    for(const id of ["renameBook","remove","restore"])$(id).disabled=true;
   } finally { saving=false; }
 }
 function changed(defer=false){
@@ -220,6 +241,7 @@ function setMode(next){
   finishInk();mode=next;
   $("sheet").dataset.mode=next;
   $("pageText").readOnly=next!=="type";
+  if(next!=="type")$("pageText").scrollTop=0;
   for(const tool of tools) $(tool).setAttribute("aria-pressed",tool===next);
   palette();
   if(next==="type")$("pageText").focus();
@@ -288,19 +310,25 @@ function eraseTo(to){
   const had=live.removed.size;
   live.eraser.step(live.last,to);
   live.last=to;
-  if(live.removed.size!==had){
-    ctx.clearRect(0,0,PAGE_WIDTH,PAGE_HEIGHT);
-    page.strokes.forEach((s,i)=>{if(!live.removed.has(i))drawStroke(ctx,s);});
+  if(live.removed.size!==had && !drawFrame){
+    // Coalesced samples need exact hit tests but only one preview per frame.
+    drawFrame=requestAnimationFrame(()=>{
+      drawFrame=undefined;
+      ctx.clearRect(0,0,PAGE_WIDTH,PAGE_HEIGHT);
+      page.strokes.forEach((s,i)=>{if(!live.removed.has(i))drawStroke(ctx,s);});
+    });
   }
 }
 function finishInk(cancel=false){
   if(!live)return;
   const p=activePage(), {stroke,removed}=live;
   live.eraser?.close();
+  const pendingErase=removed && drawFrame;
   live=undefined;
   cancelAnimationFrame(drawFrame);paintLive();
   if(cancel){if(removed)paint();return;}
   if(stroke){
+    stroke.points=compactInk(stroke.points);
     if(!accountInk([stroke],true))return;
     p.strokes.push(stroke);
     drawStroke(ctx,stroke);
@@ -313,12 +341,24 @@ function finishInk(cancel=false){
     });
     accountInk(changes.values(),false);
     p.strokes=remaining;
+    if(pendingErase)paint();
     record({removed:changes});
   }
 }
+// Keep a multi-touch gesture cancelled even if a finger lifts and lands again.
+const touches=new Set();
+window.addEventListener("pointerdown",e=>{
+  if(e.pointerType!=="touch")return;
+  touches.add(e.pointerId);
+  if(touches.size>1 && live?.touch)finishInk(true);
+},true);
+for(const name of ["pointerup","pointercancel"]){
+  window.addEventListener(name,e=>touches.delete(e.pointerId),true);
+}
+window.addEventListener("blur",()=>{touches.clear();finishInk();});
 canvas.addEventListener("pointerdown",e=>{
   if(mode==="type"||mode==="pan"||e.button!==0)return;
-  if(e.pointerType==="touch"&&!$("finger").checked)return;
+  if(e.pointerType==="touch"&&(!$("finger").checked||touches.size!==1))return;
   if(live && live.touch && e.pointerType==="pen")finishInk(true);
   if(live)return;
   if(mode!=="erase" && activePage().strokes.length>=10000){status("Ink limit reached on this page.",true);return;}
@@ -418,14 +458,14 @@ $("confirm").onclick=()=>{
   $("confirmDelete").close();pick(library.books[0]);changed();
 };
 document.addEventListener("keydown",e=>{
-  if(!library||document.querySelector("dialog[open]")||e.target.matches("input,textarea,select"))return;
+  if(!library||storageBlocked||document.querySelector("dialog[open]")||e.target.matches("input,textarea,select"))return;
   if(e.key==="Escape"){focusMode(false);return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();undo(e.shiftKey);return;}
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==="PageUp"||e.key==="PageDown"){e.preventDefault();turn(e.key==="PageUp"?-1:1);}
 });
 function download(blob,name){
-  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 $("backupBook").onclick=()=>{
   $("fileDialog").close();
@@ -447,7 +487,7 @@ function setImporting(value){
   $("files").disabled=value;
   $("selectPdf").disabled=value;
   $("remove").disabled=value||storageBlocked;
-  $("restore").disabled=value;
+  $("restore").disabled=value||storageBlocked;
 }
 $("selectPdf").onclick=()=>$("pdfFile").click();
 $("pdfFile").onchange=async event=>{
@@ -458,6 +498,7 @@ $("pdfFile").onchange=async event=>{
     status("Opening PDF locally…");
     const {importPdf}=await import("./pdf-import.mjs");
     const pages=await importPdf(file,(count,total)=>status("Importing PDF page "+count+" of "+total+"…"));
+    if(storageBlocked)return;
     if(book.pages.length+pages.length>300)throw new Error("This notebook already has too many pages.");
     finishInk();
     const original=book.pages.length;book.pages.push(...pages);
@@ -481,25 +522,56 @@ $("backupFile").onchange=async e=>{
   }catch(e){status(e.message,true);}
   finally{setImporting(false);}
 };
-$("print").onclick=async()=>{
-  finishInk();
-  $("fileDialog").close();const area=$("printArea");area.replaceChildren();area.hidden=false;
+function buildPrintPages(area,copy){
   for(const p of activeBook().pages){
-    const wrapper=document.createElement("article"),h=document.createElement("h2"),sheet=document.createElement("div"),copy=document.createElement("canvas"),t=document.createElement("div");
+    const wrapper=document.createElement("article"),h=document.createElement("h2"),sheet=document.createElement("div"),t=document.createElement("div");
     wrapper.className="printPage";h.textContent=p.title||"Untitled page";sheet.className="sheet "+p.pattern;t.className="printedText";t.textContent=p.text;
-    copy.width=PAGE_WIDTH;copy.height=PAGE_HEIGHT;for(const stroke of p.strokes)drawStroke(copy.getContext("2d"),stroke);
     if(p.pdfImage){const image=document.createElement("img");image.src=p.pdfImage;image.alt="Imported PDF page";sheet.classList.add("hasPdf");sheet.append(image);}
-    sheet.append(t,copy);wrapper.append(h,sheet);area.append(wrapper);
+    sheet.append(t);
+    if(p.strokes.length){
+      // Reuse a single drawing surface instead of retaining one full canvas per page.
+      const ink=document.createElement("img"),pen=copy.getContext("2d");
+      pen.clearRect(0,0,PAGE_WIDTH,PAGE_HEIGHT);
+      for(const stroke of p.strokes)drawStroke(pen,stroke);
+      ink.alt="Handwriting";ink.src=copy.toDataURL();ink.className="printedInk";
+      sheet.append(ink);
+    }
+    wrapper.append(h,sheet);area.append(wrapper);
     if(p.text && (t.scrollHeight>t.clientHeight || t.scrollWidth>t.clientWidth || !t.clientHeight)){
       const continuation=document.createElement("article"), heading=document.createElement("h2"), body=document.createElement("p");
       continuation.className="printPage";heading.textContent=(p.title||"Untitled page")+" — complete text";body.className="transcript";body.textContent=p.text;continuation.append(heading,body);area.append(continuation);
     }
   }
-  await Promise.all([...area.querySelectorAll("img")].map(image=>image.decode().catch(()=>{})));
-  window.print();
+}
+function clearPrint(){
+  $("printArea").hidden=true;$("printArea").replaceChildren();
+}
+$("print").onclick=async()=>{
+  finishInk();
+  $("fileDialog").close();
+  const area=$("printArea"),copy=document.createElement("canvas");
+  clearPrint();area.hidden=false;$("print").disabled=true;
+  try{
+    copy.width=PAGE_WIDTH;copy.height=PAGE_HEIGHT;
+    buildPrintPages(area,copy);
+    copy.width=copy.height=0;
+    for(const image of area.querySelectorAll("img")){
+      try{await image.decode();}
+      catch{
+        const title=image.closest("article").querySelector("h2").textContent;
+        clearPrint();status("Could not print “"+title+"”. Check the page image and try again.",true);
+        return;
+      }
+    }
+    window.print();
+  }catch{
+    clearPrint();status("Could not prepare every page. Try again before printing.",true);
+  }finally{
+    copy.width=copy.height=0;$("print").disabled=false;
+  }
 };
-window.addEventListener("afterprint",()=>{$("printArea").hidden=true;$("printArea").replaceChildren();});
-document.addEventListener("visibilitychange",()=>{if(document.hidden){finishInk();if(saveTimer)save();}});
+window.addEventListener("afterprint",clearPrint);
+document.addEventListener("visibilitychange",()=>{if(document.hidden){touches.clear();finishInk();if(saveTimer)save();}});
 try{
   db=await openDB();const existing=await readLocal();
   if(existing){library=existing.library;revision=existing.revision;}else library=createLibrary();

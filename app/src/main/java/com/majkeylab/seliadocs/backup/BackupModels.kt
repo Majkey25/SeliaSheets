@@ -31,6 +31,7 @@ internal data class BackupSummary(
     val pages: Int,
     val assets: Int,
     val bytesWritten: Long,
+    val exceedsRestoreBudget: Boolean = false,
 )
 
 internal enum class RestoreMode { MERGE, REPLACE }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.majkeylab.seliadocs.R
@@ -60,7 +62,7 @@ internal fun BackupRoute(
     BackupScreen(
         state = state,
         onClose = onClose,
-        onExport = viewModel::exportLibrary,
+        onExport = viewModel::export,
         onRestore = viewModel::restore,
     )
 }
@@ -90,14 +92,22 @@ internal fun LibraryReplacementReporter(
 internal fun BackupScreen(
     state: BackupUiState,
     onClose: () -> Unit,
-    onExport: (android.net.Uri) -> Unit,
+    onExport: (android.net.Uri, BackupScope) -> Unit,
     onRestore: (android.net.Uri, RestoreMode) -> Unit,
 ) {
     BackHandler(enabled = state.running) {}
     var replaceConfirmation by rememberSaveable { mutableStateOf(false) }
+    var choosingNotebook by rememberSaveable { mutableStateOf(false) }
+    var pendingNotebookId by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME_TYPE)) { uri ->
-            uri?.let(onExport)
+            uri?.let { onExport(it, BackupScope.Library) }
+        }
+    val notebookLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME_TYPE)) { uri ->
+            val id = pendingNotebookId
+            pendingNotebookId = null
+            if (uri != null && id != null) onExport(uri, BackupScope.Notebook(id))
         }
     val mergeLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -107,6 +117,46 @@ internal fun BackupScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let { onRestore(it, RestoreMode.REPLACE) }
         }
+
+    if (choosingNotebook) {
+        AlertDialog(
+            onDismissRequest = { choosingNotebook = false },
+            title = { Text(stringResource(R.string.export_one_notebook)) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(state.choices, key = { it.id }) { notebook ->
+                        TextButton(
+                            onClick = {
+                                choosingNotebook = false
+                                pendingNotebookId = notebook.id
+                                notebookLauncher.launch(backupFileName(notebookTitle = notebook.title))
+                            },
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    notebook.title.ifBlank { stringResource(R.string.untitled_notebook) },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val count = pluralStringResource(R.plurals.backup_page_count, notebook.pages, notebook.pages)
+                                Text(
+                                    if (notebook.trashed) {
+                                        stringResource(R.string.backup_library_count, stringResource(R.string.trash), count)
+                                    } else {
+                                        count
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosingNotebook = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 
     if (replaceConfirmation) {
         AlertDialog(
@@ -195,6 +245,22 @@ internal fun BackupScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(stringResource(R.string.export_library))
+                        }
+                        state.exportLimitMessage?.let { message ->
+                            Text(
+                                stringResource(message),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                        if (state.notebooks > 1) {
+                            TextButton(
+                                onClick = { choosingNotebook = true },
+                                enabled = !state.running,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.export_one_notebook))
+                            }
                         }
                     }
                 }

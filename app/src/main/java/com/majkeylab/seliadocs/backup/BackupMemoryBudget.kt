@@ -1,7 +1,10 @@
 package com.majkeylab.seliadocs.backup
 
 /** Conservative working-set estimates, scaled to the device rather than a document count. */
-internal class BackupMemoryBudget(private val heapBytes: Long) {
+internal class BackupMemoryBudget(private val heapBytes: Long, private val estimateOnly: Boolean = false) {
+    var exceeded = false
+        private set
+    private var entryIndexBytes = 0L
     var indexBytes = 0L
         private set
     private var metadataBytes = 0L
@@ -9,6 +12,11 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
     private val pageImageBytes = mutableMapOf<String, Long>()
     var notebookBytes = 0L
         private set
+
+    fun entry(name: String, directoryPathLength: Int) {
+        val bytes = 1024L + (name.length + directoryPathLength) * 8L
+        entryIndexBytes = add(entryIndexBytes, bytes, heapBytes / 4, "entryIndex")
+    }
 
     fun record(record: BackupRecord) {
         // IDs, relationship collections and restore remapping coexist during validation/import.
@@ -67,7 +75,11 @@ internal class BackupMemoryBudget(private val heapBytes: Long) {
     }
 
     private fun add(current: Long, bytes: Long, limit: Long, field: String): Long {
-        if (bytes < 0 || current > limit || bytes > limit - current) throw BackupFailure.LimitExceeded(field)
+        if (bytes < 0 || current > Long.MAX_VALUE - bytes) throw BackupFailure.LimitExceeded(field)
+        if (current + bytes > limit) {
+            if (!estimateOnly) throw BackupFailure.LimitExceeded(field)
+            exceeded = true
+        }
         return current + bytes
     }
 
