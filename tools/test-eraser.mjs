@@ -93,3 +93,27 @@ test("small pages skip Wasm and closing a gesture releases the page buffer", () 
   assert.deepEqual(wasm.calls, {steps: 10, frees: 10});
   assert.equal(sizes.at(-1), sizes[1]);
 });
+
+test("an initial touch erases a long stroke without packing it or changing the drawing", () => {
+  const points = Array.from({length: 6000}, (_, i) => [100 + i/10, 300, .5]);
+  const pen = {points, scale: 2};
+  const wasm = tracked();
+  const gesture = startEraser(wasm, [pen]);
+  gesture.step([100, 304.5], [100, 304.5], 0);
+  assert.deepEqual([...gesture.removed], [0]);
+  gesture.close();
+  assert.deepEqual(wasm.calls, {steps: 0, frees: 0});
+  assert.equal(pen.points.length, 6000);
+
+  const marker = {points: points.map(([x, y, p]) => [x, y+100, p]), marker: true};
+  const page = [pen, marker];
+  const original = structuredClone(page);
+  const mixed = startEraser(wasm, page);
+  mixed.step([100, 415], [100, 415], 0);
+  assert.deepEqual([...mixed.removed], [1]);
+  mixed.step([500, 298], [500, 298], 0);
+  assert.deepEqual(mixed.removed, new Set([0, 1]));
+  mixed.close();
+  assert.deepEqual(wasm.calls, {steps: 2, frees: 1});
+  assert.deepEqual(page, original);
+});

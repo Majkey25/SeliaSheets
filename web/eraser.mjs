@@ -14,10 +14,27 @@ export async function loadEraser() {
   }
 }
 
-function pack(kernel, strokes) {
+function pack(kernel, strokes, removed, from, to, radius) {
   if (!kernel) return null;
-  let length = 0;
-  for (const stroke of strokes) length += 2 + stroke.points.length * 3;
+  let length = 0, hits = 0, compact;
+  for (let i = 0; i < strokes.length; i++) {
+    const {points, scale, marker} = strokes[i];
+    // A hit on the first sample removes the entire stroke. Keep just that
+    // sample in a mixed page so the Wasm flags still use the original indices.
+    if (points.length >= 256) {
+      const start = {points: [points[0]], scale, marker};
+      if (intersectsStroke(start, from, to, radius)) {
+        compact ??= strokes.slice();
+        compact[i] = start;
+        hits++;
+      }
+    }
+    length += 2 + (compact ?? strokes)[i].points.length * 3;
+  }
+  if (hits === strokes.length) {
+    for (let i = 0; i < hits; i++) removed.add(i);
+    return null;
+  }
   if (length < 1536) return null;
   const count = strokes.length;
   const bytes = length * 8 + count;
@@ -26,7 +43,7 @@ function pack(kernel, strokes) {
   try {
     const data = new Float64Array(kernel.memory.buffer, address, length);
     let cursor = 0;
-    for (const {points, scale = 1, marker} of strokes) {
+    for (const {points, scale = 1, marker} of compact ?? strokes) {
       data[cursor] = cursor + 2 + points.length * 3;
       data[cursor + 1] = marker ? -scale : scale;
       cursor += 2;
@@ -54,7 +71,6 @@ function pack(kernel, strokes) {
 export function startEraser(kernel, strokes) {
   const removed = new Set();
   let packed;
-  try { packed = pack(kernel, strokes); } catch { packed = null; }
   function close() {
     try { packed?.close(); } catch { /* A trapped module cannot reclaim its buffer. */ }
     packed = null;
@@ -63,6 +79,10 @@ export function startEraser(kernel, strokes) {
     removed,
     close,
     step(from, to, radius = 10) {
+      if (packed === undefined) {
+        try { packed = pack(kernel, strokes, removed, from, to, radius); } catch { packed = null; }
+      }
+      if (removed.size === strokes.length) return;
       if (packed) {
         let flags;
         try { flags = packed.step(from, to, radius); } catch { flags = null; }

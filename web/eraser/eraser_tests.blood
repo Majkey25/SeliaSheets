@@ -1,0 +1,15 @@
+namespace eraser
+
+test "a pen and a marker keep distinct widths and accumulate removals across sweeps" (seed: u64) {
+    let pressure = (seed % 9).to_f64() / 8.0
+    // Record end, signed scale and one (x, y, pressure) sample per stroke.
+    let page: [f64; 10] = [5.0, 1.0, 20.0, 10.0, pressure, 10.0, -1.0, 80.0, 10.0, pressure]
+    let flags: [u8; 2] = [0, 0]
+    let edge = 11.0 + 2.5 * pressure
+    assert sweep(page, mut flags, 0.0, edge + 0.125, 40.0, edge + 0.125, 0.0) == 1
+    assert flags[0] == 0 && flags[1] == 0
+    assert sweep(page, mut flags, 0.0, edge, 40.0, edge, 0.0) == 1
+    assert flags[0] == 1 && flags[1] == 0
+    assert sweep(page, mut flags, 80.0, 25.0, 80.0, 25.0, 0.0) == 1
+    assert flags[0] == 1 && flags[1] == 1
+}

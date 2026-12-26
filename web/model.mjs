@@ -118,6 +118,7 @@ export function intersectsStroke({points,scale=1,marker},from,to,radius=10) {
        Math.min(from[0],to[0])-reach>Math.max(a[0],b[0]) ||
        Math.max(from[1],to[1])+reach<Math.min(a[1],b[1]) ||
        Math.min(from[1],to[1])-reach>Math.max(a[1],b[1])) continue;
+    if(i===0 && (from[0]-a[0])**2+(from[1]-a[1])**2<=reach**2) return true;
     if(side(a,b,from)*side(a,b,to)<0 && side(from,to,a)*side(from,to,b)<0) return true;
     if(Math.min(distanceSq(from,a,b),distanceSq(to,a,b),distanceSq(a,from,to),distanceSq(b,from,to))<=reach**2) return true;
   }
