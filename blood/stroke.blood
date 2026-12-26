@@ -1,0 +1,144 @@
+namespace seliaink
+
+// Keep page-space arithmetic in Float, including the order of operations at a boundary.
+@derive(Copy)
+priv struct Point {
+    x: f32
+    y: f32
+}
+
+priv fn point(path: [f32], index: u64) -> Point {
+    Point { x: path[index * 2], y: path[index * 2 + 1] }
+}
+
+priv fn squared(x: f32, y: f32) -> f32 { x * x + y * y }
+
+priv fn distance(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let length = squared(dx, dy)
+    if length == 0.0 { return squared(p.x - a.x, p.y - a.y) }
+    let t = std.num.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / length, 0.0, 1.0)
+    squared(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+priv fn cross(a: Point, b: Point, p: Point) -> f32 {
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+}
+
+priv fn on_segment(a: Point, b: Point, p: Point, area: f32) -> bool {
+    area >= -0.0001 && area <= 0.0001 &&
+        p.x >= std.num.min(a.x, b.x) && p.x <= std.num.max(a.x, b.x) &&
+        p.y >= std.num.min(a.y, b.y) && p.y <= std.num.max(a.y, b.y)
+}
+
+priv fn close(a: Point, b: Point, c: Point, d: Point, radius: f32) -> bool {
+    if std.num.max(a.x, b.x) + radius < std.num.min(c.x, d.x) ||
+        std.num.max(c.x, d.x) + radius < std.num.min(a.x, b.x) ||
+        std.num.max(a.y, b.y) + radius < std.num.min(c.y, d.y) ||
+        std.num.max(c.y, d.y) + radius < std.num.min(a.y, b.y) { return false }
+    let ac = cross(a, b, c)
+    let ad = cross(a, b, d)
+    let ca = cross(c, d, a)
+    let cb = cross(c, d, b)
+    if on_segment(a, b, c, ac) || on_segment(a, b, d, ad) ||
+        on_segment(c, d, a, ca) || on_segment(c, d, b, cb) ||
+        ((ac > 0.0) != (ad > 0.0) && (ca > 0.0) != (cb > 0.0)) { return true }
+    let limit = radius * radius
+    distance(a, c, d) <= limit || distance(b, c, d) <= limit ||
+        distance(c, a, b) <= limit || distance(d, a, b) <= limit
+}
+
+priv fn touches(path: [f32], p: Point, radius: f32) -> bool {
+    let limit = radius * radius
+    let a = point(path, 0)
+    if path.len() == 2 { return squared(p.x - a.x, p.y - a.y) <= limit }
+    for i in 1..(path.len() / 2) {
+        let b = point(path, i)
+        if distance(p, a, b) <= limit { return true }
+        a = b
+    }
+    false
+}
+
+priv fn erase(path: [f32], gesture: [f32], radius: f32) -> bool {
+    if gesture.len() == 2 { return touches(path, point(gesture, 0), radius) }
+    if path.len() == 2 { return touches(gesture, point(path, 0), radius) }
+    for i in 1..(gesture.len() / 2) {
+        let a = point(gesture, i - 1)
+        let b = point(gesture, i)
+        let c = point(path, 0)
+        for j in 1..(path.len() / 2) {
+            let d = point(path, j)
+            if close(a, b, c, d, radius) { return true }
+            c = d
+        }
+    }
+    false
+}
+
+// One parity bit per stroke point. An edge that misses a block's vertical
+// extent cannot cross any of those rays. Keep the original division order.
+priv fn majority(path: [f32], polygon: [f32]) -> bool {
+    let count = path.len() / 2
+    let edges = polygon.len() / 2
+    let target = count / 2 + 1
+    let hits: u64 = 0
+    let first: u64 = 0
+    while first < count {
+        let end = std.num.min(first + 64, count)
+        let low = point(path, first).y
+        let high = low
+        for i in first..end {
+            let y = point(path, i).y
+            low = std.num.min(low, y)
+            high = std.num.max(high, y)
+        }
+        let odd: u64 = 0
+        let a = point(polygon, edges - 1)
+        let left = a.x
+        let right = a.x
+        for j in 0..edges {
+            let b = point(polygon, j)
+            left = std.num.min(left, b.x)
+            right = std.num.max(right, b.x)
+            if std.num.min(a.y, b.y) <= high && std.num.max(a.y, b.y) > low {
+                for i in first..end {
+                    let p = point(path, i)
+                    if (b.y > p.y) != (a.y > p.y) && p.x < (a.x - b.x) * (p.y - b.y) / (a.y - b.y) + b.x {
+                        odd ^= 1 << (i - first)
+                    }
+                }
+            }
+            a = b
+        }
+        // Exclude rays outside the box even when a rounded intersection landed over its edge.
+        for i in first..end {
+            let x = point(path, i).x
+            if x < left || x > right { odd &= ~(1 << (i - first)) }
+        }
+        hits += std.u64.popcount(odd)
+        if hits >= target { return true }
+        if hits + count - end < target { return false }
+        first = end
+    }
+    false
+}
+
+// Both exports reserve zero for failure, including a runtime trap.
+@export("stroke_query")
+pub fn stroke_query(path: [f32], gesture: [f32], radius: f32, lasso: bool) -> i32 {
+    if path.len() < 2 || gesture.len() < 2 || path.len() % 2 != 0 || gesture.len() % 2 != 0 { return 0 }
+    if radius < 0.0 || (lasso && gesture.len() < 6) { return 0 }
+    let hit = if lasso { majority(path, gesture) } else { erase(path, gesture, radius) }
+    if hit { 2 } else { 1 }
+}
+
+@export("erase_mask")
+pub fn erase_mask(path: [f32], gesture: [f32], radius: f32, mut mask: [u8]) -> i32 {
+    if path.len() != mask.len() * 2 || gesture.len() < 2 || gesture.len() % 2 != 0 || radius < 0.0 { return 0 }
+    for i in 0..mask.len() {
+        mask[i] = if touches(gesture, point(path, i), radius) { 1 } else { 0 }
+    }
+    1
+}

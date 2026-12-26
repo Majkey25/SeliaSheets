@@ -71,4 +71,4 @@ The recognition wording above is checked against signed release `0.10.0-beta.2`,
 
 ## Release notes
 
-Use Ctrl+F to search a notebook, Ctrl+N to add pages and Ctrl+Y to redo edits when you are not typing. The lasso and whole-stroke eraser reuse decoded handwriting and skip unnecessary geometry checks on busy pages.
+The lasso and both eraser modes now use a native calculation for dense handwriting on supported Android devices. Your notebooks and undo history keep the same format.
