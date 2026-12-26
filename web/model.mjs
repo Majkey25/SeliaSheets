@@ -72,7 +72,20 @@ export function appendBackup(local, imported) {
     book.id=uid();
     for (const page of book.pages) page.id=uid();
   }
-  const merged = validate({...local,books:[...local.books,...copy.books]});
+  const merged = {...local,books:[...local.books,...copy.books]};
+  // A fresh installation always has a starter page. Do not count it against a full backup.
+  if(merged.books.length>200 || encodedSize(merged)>MAX_BACKUP_BYTES){
+    const [book]=local.books, [page]=book.pages;
+    if(local.books.length===1 && book.title==="My notebook" && book.pages.length===1 &&
+       page.title==="Page 1" && !page.text && page.pattern==="ruled" && !page.pdfImage && !page.strokes.length){
+      makeBackup(copy);
+      return copy;
+    }
+    throw new Error("Not enough space to add this backup. Export your current notebooks before freeing space.");
+  }
+  let points=0;
+  for(const book of merged.books)for(const page of book.pages)for(const stroke of page.strokes)points+=stroke.points.length;
+  if(points>MAX_POINTS)throw new Error("The combined notebooks exceed the ink limit. Back up your work before freeing space.");
   makeBackup(merged);
   return merged;
 }

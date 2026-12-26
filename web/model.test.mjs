@@ -83,6 +83,26 @@ test("merge copies notebook and page IDs without mutating either input",()=>{
   assert.notEqual(a.books[0].id,a.books[1].id);assert.notEqual(a.books[0].pages[0].id,a.books[1].pages[0].id);
 });
 
+test("a full archive can replace only an empty starter when it would not fit",async()=>{
+  const source=createLibrary();
+  source.books=Array.from({length:200},(_,i)=>createBook("Notes "+i));
+  source.books.at(-1).pages[0].text="Last page";
+  const archive=await readBackup(makeBackup(source));
+  const restored=appendBackup(createLibrary(),archive);
+  assert.equal(restored.books.length,200);
+  assert.equal(restored.books.at(-1).pages[0].text,"Last page");
+  assert.notEqual(restored.books[0].id,archive.books[0].id);
+  for(const field of [{text:"Notes"},{title:"Updated"},{pattern:"grid"},{pdfImage:"data:image/jpeg;base64,AA=="},{strokes:[{color:"#123456",points:[[5,9,.5]]}]}]){
+    const existing=createLibrary();
+    Object.assign(existing.books[0].pages[0],field);
+    const before=structuredClone(existing);
+    assert.throws(()=>appendBackup(existing,archive),/Not enough space/);
+    assert.deepEqual(existing,before);
+  }
+  archive.books.pop();
+  assert.equal(appendBackup(createLibrary(),archive).books.length,200);
+});
+
 test("existing backups and raster PDF pages remain editable across restore", async()=>{
   const before=createLibrary(),p=before.books[0].pages[0];
   const old=await readBackup(makeBackup(before));assert.equal(old.books[0].pages[0].pdfImage,undefined);
