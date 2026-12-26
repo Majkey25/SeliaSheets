@@ -1,4 +1,4 @@
-const cacheName = "seliasheets-web-v5";
+const cacheName = "seliasheets-web-v6";
 const shell = ["./","./index.html","./style.css","./app.mjs","./model.mjs","./icons.mjs","./pdf-import.mjs","./vendor/pdf.mjs","./vendor/pdf.worker.mjs","./manifest.webmanifest","./icon.svg","./icon-180.png","./icon-192.png","./icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell))));
 self.addEventListener("activate", e => e.waitUntil((async () => {
