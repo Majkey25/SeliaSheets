@@ -174,6 +174,17 @@ class NotebookNavigationFlowTest {
             val button = rule.onNodeWithTag("library-pdf-search")
             waitUntilShown { button }
             rule.onNodeWithTag("library-page-match").assertDoesNotExist()
+            capturePage("pdf-start")
+            // Simulate a temporarily unavailable asset, then retry the same query.
+            val unavailable = File(file.parentFile, file.name + ".pending")
+            check(file.renameTo(unavailable))
+            try {
+                button.performClick()
+                waitUntilShown { rule.onNodeWithText("Retry") }
+            } finally {
+                check(unavailable.renameTo(file))
+            }
+            capturePage("pdf-retry")
             button.performClick()
             val hit = rule.onNodeWithTag("library-page-match")
             rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("library-page-match")).fetchSemanticsNodes().isNotEmpty() }
@@ -181,6 +192,8 @@ class NotebookNavigationFlowTest {
             capturePage("pdf")
             hit.performClick()
             waitForPage(2, 2)
+            // Exceed the five-second stop timeout of the shelf subscription.
+            android.os.SystemClock.sleep(5_500)
             leaveNotebook(waitForCover = false)
             waitUntilShown { hit }
             rule.onNodeWithTag("favorites-filter").performClick()

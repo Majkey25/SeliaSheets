@@ -532,10 +532,11 @@ private fun PdfSearchControl(pdf: PdfSearch, onSearch: () -> Unit) {
             Text(stringResource(R.string.search_pdf_requires_ocr), style = MaterialTheme.typography.bodySmall)
             return
         }
-        if (pdf.pending || pdf.more) {
+        if (pdf.pending || pdf.more || pdf.failed) {
             TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp).testTag("library-pdf-search")) {
                 Text(when {
                     pdf.pending -> stringResource(R.string.search_pdf_stop, pdf.checked)
+                    pdf.failed && !pdf.more -> stringResource(R.string.retry)
                     pdf.checked > 0 -> stringResource(R.string.search_pdf_next, pdf.checked)
                     else -> stringResource(R.string.search_pdf_start)
                 })

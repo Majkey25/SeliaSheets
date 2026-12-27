@@ -78,6 +78,13 @@ internal data class PdfSearch(
 
 private data class SearchOptions(val images: Boolean, val favoritesOnly: Boolean, val limit: Int = LIBRARY_SEARCH_LIMIT)
 
+// A request survives a trip to the editor. Only the search flow reads or writes its page cache.
+// A new query, recognition setting, or filter replaces the whole request.
+private class PdfBatch(
+    val limit: Int = 0,
+    val matches: MutableMap<Pair<String, Int>, Boolean> = mutableMapOf(),
+)
+
 private data class PageSearch(
     val term: String,
     val matches: List<LibraryPageMatch> = emptyList(),
@@ -106,7 +113,7 @@ internal class LibraryViewModel(
     private val trash = MutableStateFlow(false)
     private val failed = MutableStateFlow(false)
     private val searchOptions = MutableStateFlow(SearchOptions(images = false, favoritesOnly = false))
-    private val pdfLimit = MutableStateFlow(0)
+    private val pdfBatch = MutableStateFlow(PdfBatch())
     private val searcher by lazy { PdfTextSearcher(application) }
     private val createdId = MutableStateFlow<String?>(null)
     val createdNotebook = createdId.asStateFlow()
@@ -163,9 +170,9 @@ internal class LibraryViewModel(
         (if (inTrash) "" else value.trim()) to options.copy(limit = LIBRARY_SEARCH_LIMIT)
     }.distinctUntilChanged().flatMapLatest { (term, options) ->
         if (term.length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH) return@flatMapLatest flowOf(PdfSearch())
-        // Reuse earlier matches when the user asks for the next batch.
-        val cache = mutableMapOf<Pair<String, Int>, Boolean>()
-        pdfLimit.flatMapLatest { limit ->
+        pdfBatch.flatMapLatest { batch ->
+            val limit = batch.limit
+            val cache = batch.matches
             repository.observeLibraryPdfPages(options.favoritesOnly, limit + 1).distinctUntilChanged()
                 .transformLatest { pages ->
                     val disabled = Build.VERSION.SDK_INT < 35 && !options.images
@@ -176,11 +183,15 @@ internal class LibraryViewModel(
                     }
                     val hits = mutableListOf<LibraryPageMatch>()
                     var failed = false
-                    emit(status.copy(pending = true))
-                    for ((index, page) in pages.take(limit).withIndex()) {
+                    val count = minOf(limit, pages.size)
+                    for ((index, page) in pages.take(count).withIndex()) {
                         currentCoroutineContext().ensureActive()
+                        val key = page.assetId to page.sourceIndex
+                        if (key !in cache) {
+                            emit(status.copy(checked = index, pending = true, failed = failed, hits = hits.toList()))
+                        }
                         try {
-                            val found = cache.getOrPut(page.assetId to page.sourceIndex) {
+                            val found = cache.getOrPut(key) {
                                 searcher.search(assets.requireFile(page.assetId), page.sourceIndex, term, options.images).isNotEmpty()
                             }
                             if (found) hits += LibraryPageMatch(
@@ -192,13 +203,8 @@ internal class LibraryViewModel(
                         } catch (_: Exception) {
                             failed = true
                         }
-                        if (index >= limit - PDF_BATCH || index == pages.lastIndex) {
-                            emit(status.copy(
-                                checked = index + 1, pending = index + 1 < minOf(limit, pages.size),
-                                failed = failed, hits = hits.toList(),
-                            ))
-                        }
                     }
+                    emit(status.copy(checked = count, failed = failed, hits = hits))
                 }
         }.catch { failure ->
             if (failure !is Exception || failure is CancellationException) throw failure
@@ -245,7 +251,7 @@ internal class LibraryViewModel(
 
     fun setQuery(value: String) {
         if (query.value.trim() != value.trim()) {
-            pdfLimit.value = 0
+            pdfBatch.value = PdfBatch()
             searchOptions.value = searchOptions.value.copy(limit = LIBRARY_SEARCH_LIMIT)
         }
         query.value = value
@@ -254,7 +260,13 @@ internal class LibraryViewModel(
     fun togglePdfSearch() {
         val pdf = state.value.pdf
         if (!pdf.present || pdf.needsOcr || trash.value || pdf.term != query.value.trim()) return
-        pdfLimit.value = if (pdf.pending) 0 else pdf.checked + PDF_BATCH
+        val current = pdfBatch.value
+        val limit = when {
+            pdf.pending -> pdf.checked
+            pdf.failed && !pdf.more -> maxOf(current.limit, PDF_BATCH)
+            else -> pdf.checked + PDF_BATCH
+        }
+        pdfBatch.value = PdfBatch(limit, current.matches)
     }
 
     fun morePages() {
@@ -278,19 +290,19 @@ internal class LibraryViewModel(
     fun setSearchOptions(images: Boolean, favoritesOnly: Boolean) {
         val current = searchOptions.value
         if (images != current.images || favoritesOnly != current.favoritesOnly) {
-            pdfLimit.value = 0
+            pdfBatch.value = PdfBatch()
             searchOptions.value = SearchOptions(images, favoritesOnly)
         }
     }
 
     fun setTrash(value: Boolean) {
-        pdfLimit.value = 0
+        pdfBatch.value = PdfBatch()
         trash.value = value
     }
 
     fun createNotebook(request: CreateNotebookRequest) = mutate {
         createdId.value = repository.createNotebook(request)
-        pdfLimit.value = 0
+        pdfBatch.value = PdfBatch()
         query.value = ""
     }
 
