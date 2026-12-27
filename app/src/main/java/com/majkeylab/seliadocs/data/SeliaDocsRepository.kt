@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-private const val SEARCH_QUERY_MAX_LENGTH = 256
+internal const val SEARCH_QUERY_MAX_LENGTH = 256
 private const val SEARCH_RESULT_LIMIT = 100
 private const val SEARCH_SNIPPET_LENGTH = 240
 internal const val LIBRARY_SEARCH_LIMIT = 50

@@ -87,6 +87,7 @@ import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.CoverColor
 import com.majkeylab.seliadocs.data.CoverPattern
 import com.majkeylab.seliadocs.data.NotebookEntity
+import com.majkeylab.seliadocs.data.SEARCH_QUERY_MAX_LENGTH
 import com.majkeylab.seliadocs.settings.AppSettings
 import com.majkeylab.seliadocs.ui.coverColorValue
 import com.majkeylab.seliadocs.ui.NotebookPreview
@@ -207,7 +208,7 @@ internal fun LibraryScreen(
                 )
             },
             floatingActionButton = {
-                if (!state.trash) {
+                if (!state.trash && state.query.isBlank()) {
                     val description = stringResource(R.string.new_notebook)
                     FloatingActionButton(
                         onClick = { starterTemplate = null; createOpen = true },
@@ -374,9 +375,18 @@ private fun LibraryTopBar(
             },
             shape = RoundedCornerShape(18.dp),
             placeholder = { Text(stringResource(if (state.trash) R.string.search_notebooks else R.string.search_library)) },
-            supportingText = if (!state.trash && state.query.trim().length in 1 until PAGE_SEARCH_MIN_LENGTH) {
-                { Text(stringResource(R.string.search_pages_minimum, PAGE_SEARCH_MIN_LENGTH)) }
-            } else null,
+            supportingText = if (state.trash || state.query.isBlank()) null else {
+                {
+                    val hint = when {
+                        state.query.trim().length < PAGE_SEARCH_MIN_LENGTH ->
+                            stringResource(R.string.search_pages_minimum, PAGE_SEARCH_MIN_LENGTH)
+                        state.query.trim().length > SEARCH_QUERY_MAX_LENGTH ->
+                            stringResource(R.string.search_pages_maximum, SEARCH_QUERY_MAX_LENGTH)
+                        else -> stringResource(R.string.search_pages_scope)
+                    }
+                    Text(hint)
+                }
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("library-search"),
         )
@@ -460,7 +470,7 @@ private fun StarterShelf(modifier: Modifier, onChoose: (NotebookTemplate) -> Uni
 
 @Composable
 private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Modifier = Modifier) {
-    val titlesOnly = state.trash || state.query.trim().length < PAGE_SEARCH_MIN_LENGTH
+    val titlesOnly = state.trash || state.query.trim().length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH
     val title = when {
         state.query.isNotBlank() -> if (titlesOnly) R.string.no_matching_notebooks else R.string.no_matching_pages
         state.trash -> R.string.trash_empty

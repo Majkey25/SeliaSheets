@@ -123,7 +123,10 @@ class NotebookNavigationFlowTest {
         runBlocking { repository.updatePageText(target, "Notes about a $word\nand its light") }
         rule.onNodeWithText("Search notebooks and pages").performTextInput("q")
         rule.onNodeWithText("Type at least 2 characters to search inside pages.").assertIsDisplayed()
+        rule.onNodeWithTag("library-search").performTextReplacement("q".repeat(257))
+        rule.onNodeWithText("Shorten the search to 256 characters to include pages.").assertIsDisplayed()
         rule.onNodeWithTag("library-search").performTextReplacement(word)
+        rule.onNodeWithText("Shelf search skips handwriting and PDF text.").assertIsDisplayed()
         waitUntilShown { rule.onNodeWithTag("library-page-match") }
         capturePage("search")
         rule.onNodeWithTag("library-page-match")

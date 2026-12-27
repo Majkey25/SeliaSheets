@@ -101,13 +101,6 @@ internal fun WritingShortcuts(
                     style = MaterialTheme.typography.labelLarge, color = scheme.primary)
             }
             VerticalDivider(Modifier.height(20.dp))
-            if (settings.savedPens.isNotEmpty()) {
-                SavedPenButtons(state.tool, settings, enabled) { pen ->
-                    if (state.tool != pen.tool.editorTool) onSelectTool(pen.tool.editorTool)
-                    onUpdate { it.withPen(pen) }
-                }
-                VerticalDivider(Modifier.height(20.dp))
-            }
             if (useInk) {
                 val highlighter = state.tool == EditorTool.HIGHLIGHTER
                 val active = if (highlighter) settings.highlighterColorArgb else settings.penColorArgb
@@ -128,6 +121,13 @@ internal fun WritingShortcuts(
                         drawCircle(scheme.outline.copy(alpha = 0.5f), 10.dp.toPx(), style = Stroke(1.dp.toPx()))
                         if (selected) drawCircle(scheme.primary, 14.dp.toPx(), style = Stroke(2.dp.toPx()))
                     }
+                }
+            }
+            if (settings.savedPens.isNotEmpty()) {
+                if (useInk) VerticalDivider(Modifier.height(20.dp))
+                SavedPenButtons(state.tool, settings, enabled) { pen ->
+                    if (state.tool != pen.tool.editorTool) onSelectTool(pen.tool.editorTool)
+                    onUpdate { it.withPen(pen) }
                 }
             }
             if (wide || !useInk) {

@@ -1,9 +1,14 @@
 package com.majkeylab.seliadocs.data
 
+import android.app.Application
 import android.content.Context
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.majkeylab.seliadocs.library.LibraryViewModel
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
@@ -57,6 +62,29 @@ class LibrarySearchTest {
             repeat(50) { repository.renamePage(repository.addPage(biology), "Osmosis lab $it") }
             assertEquals(setOf(biology), repository.observeLibraryText("osmosis").first().map { it.notebookId }.toSet())
             assertEquals(53, repository.observeLibraryText("osmosis", limit = 100).first().size)
+            val store = ViewModelStore()
+            try {
+                val assets = AssetStore(File(context.cacheDir, "library-search-" + System.nanoTime()))
+                val model = LibraryViewModel(context.applicationContext as Application, repository, assets)
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { store.put("search", model) }
+                model.setSearchOptions(images = true, favoritesOnly = false)
+                model.setQuery("osmosis")
+                withTimeout(10_000) {
+                    model.state.first { it.morePages && it.pageMatches.size == 50 }
+                    model.morePages()
+                    val match = model.state.first { it.pageMatches.size == 53 }.pageMatches[50]
+                    assertEquals(true, model.canOpen(match))
+                    // Returning from the editor reapplies the same filters. Force a fresh Room emission.
+                    model.setSearchOptions(images = true, favoritesOnly = false)
+                    repository.renameNotebook(biology, "Biology notes")
+                    val refreshed = model.state.first { state ->
+                        state.pageMatches.any { it.notebookTitle == "Biology notes" }
+                    }
+                    assertEquals(53, refreshed.pageMatches.size)
+                }
+            } finally {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
+            }
             assertEquals(true, repository.isActivePage(physics, photoPage))
             assertEquals(false, repository.isActivePage(biology, photoPage))
             val onlyFavorites = repository.observeLibraryText("osmosis", favoritesOnly = true)

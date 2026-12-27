@@ -25,13 +25,15 @@
     <string name="untitled_notebook">Untitled notebook</string>
     <string name="search_notebooks">Search notebooks</string>
     <string name="search_library">Search notebooks and pages</string>
+    <string name="search_pages_maximum">Shorten the search to %1$d characters to include pages.</string>
+    <string name="search_pages_scope">Shelf search skips handwriting and PDF text.</string>
     <string name="search_pages_minimum">Type at least %1$d characters to search inside pages.</string>
     <string name="no_notebooks">Your shelf is empty</string>
     <string name="no_notebooks_hint">Create a notebook and choose its cover and paper.</string>
     <string name="no_matching_notebooks">No matching notebooks</string>
     <string name="no_matching_notebooks_hint">Try a different name or clear the search.</string>
     <string name="no_matching_pages">No matching notebooks or pages</string>
-    <string name="no_matching_pages_hint">Try another word. Shelf search skips handwriting and PDF text. Open the notebook to search the PDF.</string>
+    <string name="no_matching_pages_hint">Try another word or open the notebook to search a PDF.</string>
     <string name="inside_notebooks">Inside notebooks</string>
     <string name="more_page_matches">Show more matching pages</string>
     <string name="edited_today">Today</string>

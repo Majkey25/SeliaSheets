@@ -8,6 +8,7 @@ import com.majkeylab.seliadocs.data.CreateNotebookRequest
 import com.majkeylab.seliadocs.data.LibraryMutationGate
 import com.majkeylab.seliadocs.data.LIBRARY_SEARCH_LIMIT
 import com.majkeylab.seliadocs.data.NotebookEntity
+import com.majkeylab.seliadocs.data.SEARCH_QUERY_MAX_LENGTH
 import com.majkeylab.seliadocs.data.ReadingPositions
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
@@ -124,7 +125,7 @@ internal class LibraryViewModel(
         }
             .distinctUntilChanged()
             .transformLatest { (term, options) ->
-                if (term.length < PAGE_SEARCH_MIN_LENGTH) {
+                if (term.length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH) {
                     emit(PageSearch(term))
                 } else {
                     if (options.limit == LIBRARY_SEARCH_LIMIT) {
@@ -171,7 +172,9 @@ internal class LibraryViewModel(
             }
 
     fun setQuery(value: String) {
-        searchOptions.value = searchOptions.value.copy(limit = LIBRARY_SEARCH_LIMIT)
+        if (query.value.trim() != value.trim()) {
+            searchOptions.value = searchOptions.value.copy(limit = LIBRARY_SEARCH_LIMIT)
+        }
         query.value = value
     }
 
@@ -193,7 +196,10 @@ internal class LibraryViewModel(
     }
 
     fun setSearchOptions(images: Boolean, favoritesOnly: Boolean) {
-        searchOptions.value = SearchOptions(images, favoritesOnly)
+        val current = searchOptions.value
+        if (images != current.images || favoritesOnly != current.favoritesOnly) {
+            searchOptions.value = SearchOptions(images, favoritesOnly)
+        }
     }
 
     fun setTrash(value: Boolean) {
