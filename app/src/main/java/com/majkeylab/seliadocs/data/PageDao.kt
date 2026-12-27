@@ -8,8 +8,35 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+internal data class LibraryPdfPage(
+    val notebookId: String,
+    val notebookTitle: String,
+    val coverColor: String,
+    val favorite: Boolean,
+    val pageId: String,
+    val pageIndex: Int,
+    val assetId: String,
+    val sourceIndex: Int,
+)
+
 @Dao
 internal interface PageDao {
+    @Query(
+        """
+        SELECT notebooks.id AS notebookId, notebooks.title AS notebookTitle,
+               notebooks.coverColor AS coverColor, notebooks.favorite AS favorite,
+               pages.id AS pageId, pages.pageIndex, pdf_sources.assetId, pages.pdfPageIndex AS sourceIndex
+        FROM pages
+        JOIN notebooks ON notebooks.id = pages.notebookId
+        JOIN pdf_sources ON pdf_sources.id = pages.pdfSourceId AND pdf_sources.notebookId = notebooks.id
+        WHERE notebooks.trashedAt IS NULL AND pages.pdfPageIndex IS NOT NULL
+              AND (NOT :favoritesOnly OR notebooks.favorite = 1)
+        ORDER BY notebooks.updatedAt DESC, notebooks.id, pages.pageIndex
+        LIMIT :limit
+        """,
+    )
+    fun observeLibraryPdfPages(favoritesOnly: Boolean, limit: Int): Flow<List<LibraryPdfPage>>
+
     @Transaction
     @Query("SELECT * FROM pages WHERE id = :pageId")
     suspend fun getPageContent(pageId: String): PageContentSnapshot?

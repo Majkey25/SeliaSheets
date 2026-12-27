@@ -27,6 +27,11 @@
     <string name="search_library">Search notebooks and pages</string>
     <string name="search_pages_maximum">Shorten the search to %1$d characters to include pages.</string>
     <string name="search_pages_scope">Shelf search skips handwriting and PDF text.</string>
+    <string name="search_pages_pdf_scope">Handwriting is excluded. Search PDFs separately on this device.</string>
+    <string name="search_pdf_start">Search inside PDFs</string>
+    <string name="search_pdf_stop">Stop PDF search · %1$d checked</string>
+    <string name="search_pdf_next">Search more PDF pages · %1$d checked</string>
+    <string name="search_pdf_done">PDF pages checked %1$d · Matches %2$d</string>
     <string name="search_pages_minimum">Type at least %1$d characters to search inside pages.</string>
     <string name="no_notebooks">Your shelf is empty</string>
     <string name="no_notebooks_hint">Create a notebook and choose its cover and paper.</string>

@@ -1,6 +1,7 @@
 package com.majkeylab.seliadocs.library
 
 import android.app.Application
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.majkeylab.seliadocs.data.AssetStore
@@ -12,11 +13,14 @@ import com.majkeylab.seliadocs.data.SEARCH_QUERY_MAX_LENGTH
 import com.majkeylab.seliadocs.data.ReadingPositions
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
+import com.majkeylab.seliadocs.pdf.PdfTextSearcher
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +29,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -39,6 +45,7 @@ internal data class LibraryUiState(
     val failed: Boolean = false,
     val pageCounts: Map<String, Int> = emptyMap(),
     val pageMatches: List<LibraryPageMatch> = emptyList(),
+    val pdf: PdfSearch = PdfSearch(),
     val searchingPages: Boolean = false,
     val pageSearchFailed: Boolean = false,
     val morePages: Boolean = false,
@@ -54,6 +61,19 @@ internal data class LibraryPageMatch(
     val pageId: String,
     val pageIndex: Int,
     val snippet: SearchSnippet,
+)
+
+internal const val PDF_BATCH = 20
+
+internal data class PdfSearch(
+    val term: String = "",
+    val present: Boolean = false,
+    val needsOcr: Boolean = false,
+    val checked: Int = 0,
+    val pending: Boolean = false,
+    val more: Boolean = false,
+    val failed: Boolean = false,
+    val hits: List<LibraryPageMatch> = emptyList(),
 )
 
 private data class SearchOptions(val images: Boolean, val favoritesOnly: Boolean, val limit: Int = LIBRARY_SEARCH_LIMIT)
@@ -86,6 +106,8 @@ internal class LibraryViewModel(
     private val trash = MutableStateFlow(false)
     private val failed = MutableStateFlow(false)
     private val searchOptions = MutableStateFlow(SearchOptions(images = false, favoritesOnly = false))
+    private val pdfLimit = MutableStateFlow(0)
+    private val searcher by lazy { PdfTextSearcher(application) }
     private val createdId = MutableStateFlow<String?>(null)
     val createdNotebook = createdId.asStateFlow()
     private val activeNotebooks = repository.observeNotebooks()
@@ -136,16 +158,66 @@ internal class LibraryViewModel(
                 }
             }
 
+    // Reading a PDF can require OCR. Only a deliberate tap authorizes a batch.
+    private val pdfSearch = combine(query, trash, searchOptions) { value, inTrash, options ->
+        (if (inTrash) "" else value.trim()) to options.copy(limit = LIBRARY_SEARCH_LIMIT)
+    }.distinctUntilChanged().flatMapLatest { (term, options) ->
+        if (term.length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH) return@flatMapLatest flowOf(PdfSearch())
+        // Reuse earlier matches when the user asks for the next batch.
+        val cache = mutableMapOf<Pair<String, Int>, Boolean>()
+        pdfLimit.flatMapLatest { limit ->
+            repository.observeLibraryPdfPages(options.favoritesOnly, limit + 1).distinctUntilChanged()
+                .transformLatest { pages ->
+                    val disabled = Build.VERSION.SDK_INT < 35 && !options.images
+                    val status = PdfSearch(term, present = pages.isNotEmpty(), needsOcr = disabled, more = pages.size > limit)
+                    if (limit == 0 || disabled || pages.isEmpty()) {
+                        emit(status)
+                        return@transformLatest
+                    }
+                    val hits = mutableListOf<LibraryPageMatch>()
+                    var failed = false
+                    emit(status.copy(pending = true))
+                    for ((index, page) in pages.take(limit).withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            val found = cache.getOrPut(page.assetId to page.sourceIndex) {
+                                searcher.search(assets.requireFile(page.assetId), page.sourceIndex, term, options.images).isNotEmpty()
+                            }
+                            if (found) hits += LibraryPageMatch(
+                                page.notebookId, page.notebookTitle, page.coverColor, page.favorite,
+                                page.pageId, page.pageIndex, SearchSnippet("PDF · $term", null),
+                            )
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            failed = true
+                        }
+                        if (index >= limit - PDF_BATCH || index == pages.lastIndex) {
+                            emit(status.copy(
+                                checked = index + 1, pending = index + 1 < minOf(limit, pages.size),
+                                failed = failed, hits = hits.toList(),
+                            ))
+                        }
+                    }
+                }
+        }.catch { failure ->
+            if (failure !is Exception || failure is CancellationException) throw failure
+            emit(PdfSearch(term, present = true, failed = true))
+        }
+    }.flowOn(Dispatchers.IO)
+
     val state =
-        combine(shelf, repository.observePageCounts(), pageSearch) { library, pageCounts, search ->
+        combine(shelf, repository.observePageCounts(), pageSearch, pdfSearch) { library, pageCounts, search, pdf ->
                 // The results trail the typed text, so show them only when they answer it.
                 val current = search.term == library.query.trim()
+                val result = pdf.takeIf { it.term == library.query.trim() } ?: PdfSearch()
                 if (library.trash) {
                     library.copy(pageCounts = pageCounts)
                 } else {
                     library.copy(
                         pageCounts = pageCounts,
-                        pageMatches = if (current) search.matches else emptyList(),
+                        pdf = result,
+                        pageMatches = (if (current) search.matches else emptyList()).plus(result.hits).distinctBy { it.pageId },
                         searchingPages = !current || search.pending,
                         pageSearchFailed = current && search.failed,
                         morePages = current && search.hasMore,
@@ -173,21 +245,29 @@ internal class LibraryViewModel(
 
     fun setQuery(value: String) {
         if (query.value.trim() != value.trim()) {
+            pdfLimit.value = 0
             searchOptions.value = searchOptions.value.copy(limit = LIBRARY_SEARCH_LIMIT)
         }
         query.value = value
     }
 
+    fun togglePdfSearch() {
+        val pdf = state.value.pdf
+        if (!pdf.present || pdf.needsOcr || trash.value || pdf.term != query.value.trim()) return
+        pdfLimit.value = if (pdf.pending) 0 else pdf.checked + PDF_BATCH
+    }
+
     fun morePages() {
         val options = searchOptions.value
-        if (state.value.morePages && state.value.pageMatches.size == options.limit) {
+        if (state.value.morePages && state.value.pageMatches.size >= options.limit) {
             searchOptions.value = options.copy(limit = options.limit + LIBRARY_SEARCH_LIMIT)
         }
     }
 
     suspend fun canOpen(match: LibraryPageMatch): Boolean = try {
         val active = repository.isActivePage(match.notebookId, match.pageId)
-        active && !trash.value && match in state.value.pageMatches
+        active && !trash.value && state.value.query.trim() == query.value.trim() &&
+            (!searchOptions.value.favoritesOnly || match.favorite) && match in state.value.pageMatches
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -198,16 +278,19 @@ internal class LibraryViewModel(
     fun setSearchOptions(images: Boolean, favoritesOnly: Boolean) {
         val current = searchOptions.value
         if (images != current.images || favoritesOnly != current.favoritesOnly) {
+            pdfLimit.value = 0
             searchOptions.value = SearchOptions(images, favoritesOnly)
         }
     }
 
     fun setTrash(value: Boolean) {
+        pdfLimit.value = 0
         trash.value = value
     }
 
     fun createNotebook(request: CreateNotebookRequest) = mutate {
         createdId.value = repository.createNotebook(request)
+        pdfLimit.value = 0
         query.value = ""
     }
 

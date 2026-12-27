@@ -159,7 +159,12 @@ internal class SeliaDocsRepository(
         )
     }
 
-    /** Finds pages in every notebook outside Trash. PDF body text needs the renderer, so it is not included. */
+    fun observeLibraryPdfPages(favoritesOnly: Boolean, limit: Int): Flow<List<LibraryPdfPage>> {
+        require(limit > 0)
+        return pageContent.observeLibraryPdfPages(favoritesOnly, limit)
+    }
+
+    /** Fast local matches. PDF body text is searched separately on request. */
     fun observeLibraryText(
         query: String,
         includeImageOcr: Boolean = true,

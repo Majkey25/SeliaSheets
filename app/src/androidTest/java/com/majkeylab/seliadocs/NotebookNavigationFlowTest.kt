@@ -1,5 +1,8 @@
 package com.majkeylab.seliadocs
 
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.WindowSize
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,17 +31,21 @@ import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.majkeylab.seliadocs.data.AssetStore
 import com.majkeylab.seliadocs.data.CoverColor
 import com.majkeylab.seliadocs.data.CoverPattern
 import com.majkeylab.seliadocs.data.CreateNotebookRequest
 import com.majkeylab.seliadocs.data.PageOrientation
 import com.majkeylab.seliadocs.data.PaperTemplate
+import com.majkeylab.seliadocs.data.PdfPageSpec
 import com.majkeylab.seliadocs.data.SeliaDocsDatabase
 import com.majkeylab.seliadocs.data.SeliaDocsRepository
 import com.majkeylab.seliadocs.settings.AppSettings
 import com.majkeylab.seliadocs.settings.DefaultTool
 import com.majkeylab.seliadocs.settings.SavedPen
 import com.majkeylab.seliadocs.settings.SettingsRepository
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -140,6 +148,71 @@ class NotebookNavigationFlowTest {
     }
 
     @Test
+    fun shelfSearchesAnImportedPdfOnlyOnRequestAndOpensItsPage() {
+        start(pages = 1)
+        val assets = AssetStore(File(rule.activity.filesDir, "assets"))
+        val file = File.createTempFile("shelf-", ".pdf", assets.prepare())
+        try {
+            val document = PdfDocument()
+            try {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(600, 800, 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 36f }
+                page.canvas.drawText("Alpha Beta", 60f, 100f, paint)
+                document.finishPage(page)
+                file.outputStream().use(document::writeTo)
+            } finally {
+                document.close()
+            }
+            val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+            runBlocking {
+                repository.importPdf(
+                    notebookId, file.name, "Lab notes.pdf", file.length(), hash, listOf(PdfPageSpec(600, 800)),
+                )
+            }
+            rule.onNodeWithTag("library-search").performTextReplacement("Alpha Beta")
+            val button = rule.onNodeWithTag("library-pdf-search")
+            waitUntilShown { button }
+            rule.onNodeWithTag("library-page-match").assertDoesNotExist()
+            button.performClick()
+            val hit = rule.onNodeWithTag("library-page-match")
+            rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("library-page-match")).fetchSemanticsNodes().isNotEmpty() }
+            hit.assertTextContains("Page 2").assertTextContains("PDF · Alpha Beta")
+            capturePage("pdf")
+            hit.performClick()
+            waitForPage(2, 2)
+            leaveNotebook(waitForCover = false)
+            waitUntilShown { hit }
+            rule.onNodeWithTag("favorites-filter").performClick()
+            rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("library-page-match")).fetchSemanticsNodes().isEmpty() }
+            button.assertDoesNotExist()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun shelfKeepsTheLateResultVisibleAfterOpeningItInTheEditor() {
+        start(pages = 53)
+        rule.onNodeWithTag("library-search").performTextReplacement("Text on page")
+        val first = hasTestTag("library-page-match") and hasText("Page 1")
+        val late = hasTestTag("library-page-match") and hasText("Page 51")
+        waitUntilShown { rule.onNode(first) }
+        val more = "Show more matching pages"
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(more))
+        rule.onNodeWithText(more).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText(more)).fetchSemanticsNodes().isEmpty() }
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(late)
+        rule.onNode(late).assertIsDisplayed().performClick()
+        waitForPage(51, 53)
+        leaveNotebook(waitForCover = false)
+        // Do not scroll or ask for another batch. The same row should already be visible.
+        waitUntilShown { rule.onNode(late) }
+        rule.onNodeWithTag("library-search").assertTextContains("Text on page")
+        capturePage("return")
+    }
+
+    @Test
     fun pageOverviewKeepsPageProportionsAndOpensTheTappedPage() {
         start(pages = 3, orientation = PageOrientation.LANDSCAPE)
         openNotebook()
@@ -225,7 +298,7 @@ class NotebookNavigationFlowTest {
             settings.update {
                 it.copy(
                     resumePages = true, contentsGrid = false, savedPens = emptyList(), quickTools = true,
-                    libraryList = false, interfaceTextScale = 1f, defaultTool = DefaultTool.PEN,
+                    libraryList = false, interfaceTextScale = 1f, defaultTool = DefaultTool.PEN, imageOcr = true,
                     penWidth = 6f, penColorArgb = BLUE,
                 )
             }

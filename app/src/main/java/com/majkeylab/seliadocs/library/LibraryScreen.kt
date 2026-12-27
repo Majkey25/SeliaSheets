@@ -193,6 +193,7 @@ internal fun LibraryScreen(
                     state = state,
                     onQueryChange = { viewModel.setQuery(it); gridState.requestScrollToItem(0) },
                     onTrashChange = { viewModel.setTrash(it); gridState.requestScrollToItem(0) },
+                    onPdfSearch = viewModel::togglePdfSearch,
                     onSettings = onSettings,
                     favorites = favorites,
                     onFilter = { favorites = it; gridState.requestScrollToItem(0) },
@@ -232,7 +233,7 @@ internal fun LibraryScreen(
                             starterTemplate = it
                             createOpen = true
                         }
-                    } else if (state.loaded && !state.searchingPages && !state.pageSearchFailed) {
+                    } else if (state.loaded && !state.searchingPages && !state.pdf.pending && !state.pageSearchFailed) {
                         EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
                     }
                 } else {
@@ -333,6 +334,7 @@ private fun LibraryTopBar(
     state: LibraryUiState,
     onQueryChange: (String) -> Unit,
     onTrashChange: (Boolean) -> Unit,
+    onPdfSearch: () -> Unit,
     onSettings: () -> Unit,
     favorites: Boolean,
     onFilter: (Boolean) -> Unit,
@@ -382,6 +384,7 @@ private fun LibraryTopBar(
                             stringResource(R.string.search_pages_minimum, PAGE_SEARCH_MIN_LENGTH)
                         state.query.trim().length > SEARCH_QUERY_MAX_LENGTH ->
                             stringResource(R.string.search_pages_maximum, SEARCH_QUERY_MAX_LENGTH)
+                        state.pdf.present -> stringResource(R.string.search_pages_pdf_scope)
                         else -> stringResource(R.string.search_pages_scope)
                     }
                     Text(hint)
@@ -390,6 +393,7 @@ private fun LibraryTopBar(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("library-search"),
         )
+        if (state.pdf.present) PdfSearchControl(state.pdf, onPdfSearch)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -519,6 +523,31 @@ private fun notebookDetails(notebook: NotebookEntity, pageCount: Int?): String {
     if (pageCount == null) return date
     val pages = pluralStringResource(R.plurals.backup_page_count, pageCount, pageCount)
     return stringResource(R.string.notebook_details, pages, date)
+}
+
+@Composable
+private fun PdfSearchControl(pdf: PdfSearch, onSearch: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        if (pdf.needsOcr) {
+            Text(stringResource(R.string.search_pdf_requires_ocr), style = MaterialTheme.typography.bodySmall)
+            return
+        }
+        if (pdf.pending || pdf.more) {
+            TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp).testTag("library-pdf-search")) {
+                Text(when {
+                    pdf.pending -> stringResource(R.string.search_pdf_stop, pdf.checked)
+                    pdf.checked > 0 -> stringResource(R.string.search_pdf_next, pdf.checked)
+                    else -> stringResource(R.string.search_pdf_start)
+                })
+            }
+        } else if (pdf.checked > 0) {
+            Text(stringResource(R.string.search_pdf_done, pdf.checked, pdf.hits.size), style = MaterialTheme.typography.bodySmall)
+        }
+        if (pdf.failed) Text(
+            stringResource(R.string.search_pdf_incomplete),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+        )
+    }
 }
 
 @Composable

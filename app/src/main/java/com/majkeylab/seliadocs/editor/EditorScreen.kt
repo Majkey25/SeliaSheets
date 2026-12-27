@@ -2350,11 +2350,12 @@ private fun SearchDialog(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(state.searchQuery) }
+    val queryLimit = com.majkeylab.seliadocs.data.SEARCH_QUERY_MAX_LENGTH
     var closing by remember { mutableStateOf(false) }
     val visibleResults = if (state.searchQuery == query) state.searchResults else emptyList()
     LaunchedEffect(query) {
         delay(250)
-        if (!closing) onQuery(query)
+        if (!closing) onQuery(if (query.trim().length <= queryLimit) query else "")
     }
     AlertDialog(
         onDismissRequest = {
@@ -2366,7 +2367,11 @@ private fun SearchDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it.take(256) },
+                    onValueChange = { query = it },
+                    isError = query.trim().length > queryLimit,
+                    supportingText = if (query.trim().length > queryLimit) {
+                        { Text(stringResource(R.string.search_pages_maximum, queryLimit)) }
+                    } else null,
                     label = { Text(stringResource(R.string.search_page_text)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("search-query"),
