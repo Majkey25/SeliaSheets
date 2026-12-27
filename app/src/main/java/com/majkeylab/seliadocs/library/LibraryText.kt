@@ -40,6 +40,14 @@ internal fun searchSnippet(text: String, term: String): SearchSnippet {
     )
 }
 
+// Native PDF search returns rectangles. OCR can also show words around the match.
+internal fun pdfSnippet(ocrText: String?, term: String): SearchSnippet {
+    val context = ocrText?.let { searchSnippet(it, term) }?.takeIf { it.match != null }
+    val prefix = "PDF · "
+    val range = context?.match ?: term.indices
+    return SearchSnippet(prefix + (context?.text ?: term), range.first + prefix.length..range.last + prefix.length)
+}
+
 /** Null means today. */
 internal fun lastEditedDate(updatedAt: Long, now: ZonedDateTime): String? {
     val edited = Instant.ofEpochMilli(updatedAt).atZone(now.zone).toLocalDate()

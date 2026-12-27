@@ -82,7 +82,7 @@ private data class SearchOptions(val images: Boolean, val favoritesOnly: Boolean
 // A new query, recognition setting, or filter replaces the whole request.
 private class PdfBatch(
     val limit: Int = 0,
-    val matches: MutableMap<Pair<String, Int>, Boolean> = mutableMapOf(),
+    val matches: MutableMap<Pair<String, Int>, SearchSnippet?> = mutableMapOf(),
 )
 
 private data class PageSearch(
@@ -191,12 +191,17 @@ internal class LibraryViewModel(
                             emit(status.copy(checked = index, pending = true, failed = failed, hits = hits.toList()))
                         }
                         try {
-                            val found = cache.getOrPut(key) {
-                                searcher.search(assets.requireFile(page.assetId), page.sourceIndex, term, options.images).isNotEmpty()
+                            // A cached null means no matches. A failed read leaves the key absent for Retry.
+                            if (key !in cache) {
+                                val result = searcher.searchPage(
+                                    assets.requireFile(page.assetId), page.sourceIndex, term, options.images,
+                                )
+                                cache[key] = if (result.matches.isEmpty()) null else pdfSnippet(result.ocrText, term)
                             }
-                            if (found) hits += LibraryPageMatch(
+                            val snippet = cache[key] ?: continue
+                            hits += LibraryPageMatch(
                                 page.notebookId, page.notebookTitle, page.coverColor, page.favorite,
-                                page.pageId, page.pageIndex, SearchSnippet("PDF · $term", null),
+                                page.pageId, page.pageIndex, snippet,
                             )
                         } catch (cancelled: CancellationException) {
                             throw cancelled

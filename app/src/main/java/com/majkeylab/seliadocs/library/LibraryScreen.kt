@@ -237,7 +237,7 @@ internal fun LibraryScreen(
                         }
                     } else if (
                         state.loaded && !state.searchingPages && !state.pageSearchFailed &&
-                        !state.pdf.pending && !state.pdf.failed && (!state.pdf.more || state.pdf.needsOcr)
+                        !state.pdf.pending && !state.pdf.failed && !state.pdf.more
                     ) {
                         EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
                     }

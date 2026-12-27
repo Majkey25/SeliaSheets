@@ -171,10 +171,17 @@ class NotebookNavigationFlowTest {
                 )
             }
             rule.onNodeWithTag("library-search").performTextReplacement("Alpha Beta")
+            val empty = rule.onNodeWithText(rule.activity.getString(R.string.no_matching_pages))
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                runBlocking { settings.update { it.copy(imageOcr = false) } }
+                waitUntilShown { rule.onNodeWithText(rule.activity.getString(R.string.search_pdf_requires_ocr)) }
+                empty.assertDoesNotExist()
+                capturePage("pdf-disabled")
+                runBlocking { settings.update { it.copy(imageOcr = true) } }
+            }
             val button = rule.onNodeWithTag("library-pdf-search")
             waitUntilShown { button }
             rule.onNodeWithTag("library-page-match").assertDoesNotExist()
-            val empty = rule.onNodeWithText(rule.activity.getString(R.string.no_matching_pages))
             empty.assertDoesNotExist()
             capturePage("pdf-start")
             // Simulate a temporarily unavailable asset, then retry the same query.
@@ -187,12 +194,21 @@ class NotebookNavigationFlowTest {
                 check(unavailable.renameTo(file))
             }
             empty.assertDoesNotExist()
+            rule.onNodeWithText("Some PDF pages could not be searched.").assertIsDisplayed()
             capturePage("pdf-retry")
             button.performClick()
             val hit = rule.onNodeWithTag("library-page-match")
             rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("library-page-match")).fetchSemanticsNodes().isNotEmpty() }
             hit.assertTextContains("Page 2").assertTextContains("PDF · Alpha Beta")
             capturePage("pdf")
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                rule.onNodeWithTag("library-search").performTextReplacement("Beta")
+                rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("library-page-match")).fetchSemanticsNodes().isEmpty() }
+                waitUntilShown { rule.onNodeWithText("Search inside PDFs") }
+                button.performClick()
+                rule.waitUntil(30_000) { rule.onAllNodes(hasText("PDF · Alpha Beta")).fetchSemanticsNodes().isNotEmpty() }
+                capturePage("pdf-context")
+            }
             hit.performClick()
             waitForPage(2, 2)
             // Exceed the five-second stop timeout of the shelf subscription.

@@ -11,6 +11,15 @@ class LibraryTextTest {
     private fun SearchSnippet.marked(): String? = match?.let { text.substring(it) }
 
     @Test
+    fun pdfShowsTheMatchedSentenceAndKeepsTheRightHighlight() {
+        val snippet = pdfSnippet("Before Alpha\nBeta after", "beta")
+        assertEquals("PDF · Before Alpha Beta after", snippet.text)
+        assertEquals("Beta", snippet.marked())
+        assertEquals("Beta", pdfSnippet(null, "Beta").marked())
+        assertEquals("PDF · Beta", pdfSnippet("Other page text", "Beta").text)
+    }
+
+    @Test
     fun shortTextStaysWholeOnOneLine() {
         val snippet = searchSnippet("Cells\n and   Osmosis", "osmosis")
         assertEquals("Cells and Osmosis", snippet.text)

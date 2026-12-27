@@ -27,7 +27,7 @@
     <string name="search_library">Search notebooks and pages</string>
     <string name="search_pages_maximum">Shorten the search to %1$d characters to include pages.</string>
     <string name="search_pages_scope">Shelf search skips handwriting and PDF text.</string>
-    <string name="search_pages_pdf_scope">Handwriting is excluded. Search PDFs separately on this device.</string>
+    <string name="search_pages_pdf_scope">Handwriting is excluded. PDF search runs on this device.</string>
     <string name="search_pdf_start">Search inside PDFs</string>
     <string name="search_pdf_stop">Stop PDF search · %1$d checked</string>
     <string name="search_pdf_next">Search more PDF pages · %1$d checked</string>
@@ -38,7 +38,7 @@
     <string name="no_matching_notebooks">No matching notebooks</string>
     <string name="no_matching_notebooks_hint">Try a different name or clear the search.</string>
     <string name="no_matching_pages">No matching notebooks or pages</string>
-    <string name="no_matching_pages_hint">Try another word or open the notebook to search a PDF.</string>
+    <string name="no_matching_pages_hint">Try another word or clear the search.</string>
     <string name="inside_notebooks">Inside notebooks</string>
     <string name="more_page_matches">Show more matching pages</string>
     <string name="edited_today">Today</string>
@@ -348,7 +348,7 @@
     <string name="search_pdf_page_result">PDF · Page %1$d</string>
     <string name="search_result_limit">100 results shown. Narrow your search to see more.</string>
     <string name="search_pdf_requires_ocr">PDF search on this Android version requires image text recognition. Enable it in Settings.</string>
-    <string name="search_pdf_incomplete">Some PDF pages could not be searched. Other results are shown.</string>
+    <string name="search_pdf_incomplete">Some PDF pages could not be searched.</string>
     <string name="contents_bookmarks_filter">Bookmarks</string>
     <string name="contents_no_bookmarks">No bookmarked pages</string>
     <string name="contents_go_to_page">Go to page</string>
