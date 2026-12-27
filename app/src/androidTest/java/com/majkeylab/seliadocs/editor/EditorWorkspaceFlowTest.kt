@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -194,15 +195,24 @@ class EditorWorkspaceFlowTest {
         val expanded = hasTestTag("toolbar-tool-type") and inPane(index)
         val button = if (runCatching { rule.onNode(compact).fetchSemanticsNode() }.isSuccess) compact else expanded
         rule.onNode(button).assertIsDisplayed().performClick()
-        waitFor(hasTestTag("page-text") and hasSetTextAction() and inPane(index))
-        paneNode(index, "page-text").assertIsEnabled().performTextInput(text)
+        val field = hasTestTag("page-text") and hasSetTextAction() and inPane(index) and isFocused()
+        waitFor(field)
         if (waitForKeyboard) {
             val view = requireNotNull(paneNode(index, "page-text").fetchSemanticsNode().root as? android.view.View)
             rule.waitUntil(10_000) {
                 rule.runOnIdle { ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
             }
         }
-        if (runCatching { rule.onNodeWithTag("secondary-editor").fetchSemanticsNode() }.isSuccess) assertWorkspaceChromeVisible()
+        // Opening the keyboard can replace the focused field as the two panes resize.
+        if (runCatching { rule.onNodeWithTag("secondary-editor").fetchSemanticsNode() }.isSuccess) {
+            assertWorkspaceChromeVisible()
+            waitFor(field)
+        }
+        rule.onNode(field).assertIsEnabled()
+        if (text.isNotEmpty()) {
+            rule.onNode(field).performTextInput(text)
+            paneNode(index, "page-text").assertTextContains(text, substring = true)
+        }
     }
     private fun settings(index: Int) {
         menu(index)
@@ -539,16 +549,17 @@ class EditorWorkspaceFlowTest {
         }
     }
 
-    private fun useSplitLayout() {
+    private fun useSplitLayout(size: DpSize = DpSize(1_000.dp, 744.dp)) {
         rule.activity.setContent {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowSize(DpSize(1_000.dp, 744.dp))) {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowSize(size)) {
                 SeliaDocsApp()
             }
         }
     }
 
     @Test fun savedDraftFromPreviousPageCannotOverwriteOtherPaneEdits() {
-        useSplitLayout()
+        // The real phone keyboard can cover the entire height of a scaled landscape window.
+        useSplitLayout(DpSize(1_000.dp, 1_600.dp))
         val titles = fixture()
         val firstPage = requireNotNull(editor(0).state.value.selectedPage).id
         val extraPages = runBlocking { List(2) { repository().addPage(notebooks.first()) } }

@@ -196,6 +196,7 @@ internal fun LibraryScreen(
                     onQueryChange = { viewModel.setQuery(it); gridState.requestScrollToItem(0) },
                     onTrashChange = { viewModel.setTrash(it); gridState.requestScrollToItem(0) },
                     onPdfSearch = viewModel::togglePdfSearch,
+                    onCreate = { starterTemplate = null; createOpen = true },
                     onSettings = onSettings,
                     favorites = favorites,
                     onFilter = { favorites = it; gridState.requestScrollToItem(0) },
@@ -340,6 +341,7 @@ private fun LibraryTopBar(
     onQueryChange: (String) -> Unit,
     onTrashChange: (Boolean) -> Unit,
     onPdfSearch: () -> Unit,
+    onCreate: () -> Unit,
     onSettings: () -> Unit,
     favorites: Boolean,
     onFilter: (Boolean) -> Unit,
@@ -411,6 +413,11 @@ private fun LibraryTopBar(
                     label = { Text(stringResource(R.string.only_favorites), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("favorites-filter"),
                 )
+            }
+            if (!state.trash && state.query.isNotBlank()) {
+                IconButton(onClick = onCreate) {
+                    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_notebook))
+                }
             }
             Box {
                 IconButton(onClick = { sortOpen = true }) {

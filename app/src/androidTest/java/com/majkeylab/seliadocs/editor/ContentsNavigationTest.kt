@@ -154,7 +154,7 @@ class ContentsNavigationTest {
         )
         compose.onNodeWithContentDescription("Page 3 actions").performScrollTo().performClick()
         compose.onNodeWithText("Move earlier").assertIsEnabled().performClick()
-        compose.onNodeWithTag("contents-bookmarks-filter").performScrollTo().performClick()
+        compose.onNodeWithTag("contents-bookmarks-filter").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Page 3 actions").performClick()
         compose.onNodeWithText("Move earlier").assertIsEnabled()
         compose.onNodeWithText("Move later").assertIsEnabled().performClick()

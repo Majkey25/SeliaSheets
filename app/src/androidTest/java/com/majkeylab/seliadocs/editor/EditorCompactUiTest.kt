@@ -1490,7 +1490,14 @@ class EditorCompactUiTest {
             "brush-color-blue",
             "brush-color-red",
         )
-            .forEach { tag -> rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertHasClickAction() }
+            .forEach { tag ->
+                val swatch = rule.onNodeWithTag(tag)
+                val ancestors = generateSequence(swatch.fetchSemanticsNode().parent) { it.parent }
+                if (ancestors.any { it.config.contains(SemanticsProperties.HorizontalScrollAxisRange) }) {
+                    swatch.performScrollTo()
+                }
+                swatch.assertIsDisplayed().assertHasClickAction()
+            }
         rule.onNodeWithTag("brush-shape-assist").assertExists().assertHasClickAction()
 
         rule.onNodeWithTag("compact-tool-highlighter").performClick()
