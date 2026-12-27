@@ -42,7 +42,8 @@ class SettingsRepositoryTest {
         val workspace = AppSettings(
             themePalette = ThemePalette.FOREST, fingerDrawing = false, toolDock = ToolDock.BOTTOM,
             paperEffects = false, paperNumbers = false, paperGuides = false, swipePages = false,
-            quickTools = false, libraryList = true,
+            quickTools = false, libraryList = true, resumePages = false, contentsGrid = true,
+            savedPens = listOf(SavedPen(DefaultTool.HIGHLIGHTER, 38f, 0x66F48FB1), SavedPen(DefaultTool.PENCIL, 1.5f, -1)),
         )
         first.update { workspace }
         assertEquals(workspace, first.settings.first())

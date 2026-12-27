@@ -8,8 +8,35 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+internal data class LibraryPdfPage(
+    val notebookId: String,
+    val notebookTitle: String,
+    val coverColor: String,
+    val favorite: Boolean,
+    val pageId: String,
+    val pageIndex: Int,
+    val assetId: String,
+    val sourceIndex: Int,
+)
+
 @Dao
 internal interface PageDao {
+    @Query(
+        """
+        SELECT notebooks.id AS notebookId, notebooks.title AS notebookTitle,
+               notebooks.coverColor AS coverColor, notebooks.favorite AS favorite,
+               pages.id AS pageId, pages.pageIndex, pdf_sources.assetId, pages.pdfPageIndex AS sourceIndex
+        FROM pages
+        JOIN notebooks ON notebooks.id = pages.notebookId
+        JOIN pdf_sources ON pdf_sources.id = pages.pdfSourceId AND pdf_sources.notebookId = notebooks.id
+        WHERE notebooks.trashedAt IS NULL AND pages.pdfPageIndex IS NOT NULL
+              AND (NOT :favoritesOnly OR notebooks.favorite = 1)
+        ORDER BY notebooks.updatedAt DESC, notebooks.id, pages.pageIndex
+        LIMIT :limit
+        """,
+    )
+    fun observeLibraryPdfPages(favoritesOnly: Boolean, limit: Int): Flow<List<LibraryPdfPage>>
+
     @Transaction
     @Query("SELECT * FROM pages WHERE id = :pageId")
     suspend fun getPageContent(pageId: String): PageContentSnapshot?
@@ -214,4 +241,46 @@ internal interface PageDao {
         limit: Int,
         includeImageOcr: Boolean,
     ): List<PageTextMatch>
+
+    @Query(
+        """SELECT EXISTS(SELECT 1 FROM pages JOIN notebooks ON notebooks.id = pages.notebookId
+            WHERE pages.id = :pageId AND notebooks.id = :notebookId AND notebooks.trashedAt IS NULL)""",
+    )
+    suspend fun isActivePage(notebookId: String, pageId: String): Boolean
+
+    // One row per page. A chapter title leads to the first page of that chapter.
+    @Query(
+        """
+        SELECT notebooks.id AS notebookId, notebooks.title AS notebookTitle,
+            notebooks.coverColor AS coverColor, notebooks.favorite AS favorite,
+            pages.id AS pageId, pages.pageIndex AS pageIndex, MIN(matches.text) AS text
+        FROM (
+            SELECT id AS pageId, title AS text FROM pages WHERE title GLOB :globPattern
+            UNION ALL
+            SELECT (SELECT id FROM pages WHERE chapterId = chapters.id ORDER BY pageIndex LIMIT 1), title
+            FROM chapters WHERE title GLOB :globPattern
+            UNION ALL
+            SELECT pageId, text FROM blocks WHERE text GLOB :globPattern
+            UNION ALL
+            SELECT pageId, text FROM elements
+            WHERE (kind != 'IMAGE' OR :includeImageOcr) AND text GLOB :globPattern
+            UNION ALL
+            SELECT pageId, expression FROM elements WHERE expression GLOB :globPattern
+            UNION ALL
+            SELECT pageId, resultText FROM elements WHERE resultText GLOB :globPattern
+        ) AS matches
+        INNER JOIN pages ON pages.id = matches.pageId
+        INNER JOIN notebooks ON notebooks.id = pages.notebookId
+        WHERE notebooks.trashedAt IS NULL AND (NOT :favoritesOnly OR notebooks.favorite = 1)
+        GROUP BY pages.id
+        ORDER BY notebooks.updatedAt DESC, notebooks.id, pages.pageIndex
+        LIMIT :limit
+        """,
+    )
+    fun observeLibraryText(
+        globPattern: String,
+        limit: Int,
+        includeImageOcr: Boolean,
+        favoritesOnly: Boolean,
+    ): Flow<List<LibraryTextMatch>>
 }

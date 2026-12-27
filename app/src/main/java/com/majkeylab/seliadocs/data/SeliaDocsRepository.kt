@@ -11,12 +11,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-private const val SEARCH_QUERY_MAX_LENGTH = 256
+internal const val SEARCH_QUERY_MAX_LENGTH = 256
 private const val SEARCH_RESULT_LIMIT = 100
 private const val SEARCH_SNIPPET_LENGTH = 240
+internal const val LIBRARY_SEARCH_LIMIT = 50
 // Android 10 and 11 accept at most 999 variables in one SQLite statement.
 private const val SQL_ID_BATCH = 500
 
@@ -37,6 +39,11 @@ internal class SeliaDocsRepository(
 
     fun observePages(notebookId: String): Flow<List<PageEntity>> =
         notebooks.observePages(notebookId)
+
+    fun observePageCounts(): Flow<Map<String, Int>> =
+        notebooks.observePageCounts()
+            .map { counts -> counts.associate { it.notebookId to it.pageCount } }
+            .distinctUntilChanged()
 
     fun observeChapters(notebookId: String): Flow<List<ChapterEntity>> =
         notebooks.observeChapters(notebookId)
@@ -119,6 +126,8 @@ internal class SeliaDocsRepository(
 
     suspend fun getPage(id: String): PageEntity? = notebooks.getPage(id)
 
+    suspend fun isActivePage(notebookId: String, pageId: String) = pageContent.isActivePage(notebookId, pageId)
+
     suspend fun getChapters(notebookId: String): List<ChapterEntity> = notebooks.getChapters(notebookId)
 
     suspend fun getPdfSources(notebookId: String): List<PdfSourceEntity> = notebooks.getPdfSources(notebookId)
@@ -147,6 +156,28 @@ internal class SeliaDocsRepository(
             snippetLength = SEARCH_SNIPPET_LENGTH,
             limit = SEARCH_RESULT_LIMIT,
             includeImageOcr = includeImageOcr,
+        )
+    }
+
+    fun observeLibraryPdfPages(favoritesOnly: Boolean, limit: Int): Flow<List<LibraryPdfPage>> {
+        require(limit > 0)
+        return pageContent.observeLibraryPdfPages(favoritesOnly, limit)
+    }
+
+    /** Fast local matches. PDF body text is searched separately on request. */
+    fun observeLibraryText(
+        query: String,
+        includeImageOcr: Boolean = true,
+        favoritesOnly: Boolean = false,
+        limit: Int = LIBRARY_SEARCH_LIMIT,
+    ): Flow<List<LibraryTextMatch>> {
+        val normalized = query.trim()
+        if (normalized.isEmpty() || normalized.length > SEARCH_QUERY_MAX_LENGTH) return flowOf(emptyList())
+        return pageContent.observeLibraryText(
+            globPattern = normalized.toUnicodeCaseInsensitiveGlob(),
+            limit = limit,
+            includeImageOcr = includeImageOcr,
+            favoritesOnly = favoritesOnly,
         )
     }
 

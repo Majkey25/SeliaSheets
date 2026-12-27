@@ -119,9 +119,9 @@ class HighlighterOpacityUiTest {
         // Bound retries and report geometry instead of hanging when a control cannot be revealed.
         repeat(4) { attempt ->
             val node = interaction.fetchSemanticsNode()
-            val scroll = generateSequence(node.parent) { it.parent }.first {
+            val scroll = generateSequence(node.parent) { it.parent }.firstOrNull {
                 it.config.contains(SemanticsProperties.HorizontalScrollAxisRange)
-            }
+            } ?: return interaction.assertIsDisplayed()
             val viewport = scroll.boundsInRoot
             val left = node.positionInRoot.x
             val right = left + node.size.width

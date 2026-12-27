@@ -14,22 +14,27 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal data class PdfPageHits(val matches: List<PdfTextSearchMatch>, val ocrText: String? = null)
+
 internal class PdfTextSearcher(context: Context) {
     private val sandbox = PdfSandboxClient(context)
 
-    suspend fun search(file: File, pageIndex: Int, query: String, allowOcr: Boolean = true): List<PdfTextSearchMatch> {
+    suspend fun search(file: File, pageIndex: Int, query: String, allowOcr: Boolean = true): List<PdfTextSearchMatch> =
+        searchPage(file, pageIndex, query, allowOcr).matches
+
+    suspend fun searchPage(file: File, pageIndex: Int, query: String, allowOcr: Boolean): PdfPageHits {
         require(pageIndex >= 0)
         val term = normalizePdfSearchQuery(query)
         currentCoroutineContext().ensureActive()
-        if (term.isEmpty()) return emptyList()
+        if (term.isEmpty()) return PdfPageHits(emptyList())
         if (Build.VERSION.SDK_INT >= 35) {
             val result = sandbox.searchText(file, pageIndex, term)
-            if (result.hasText || !allowOcr) return result.matches
+            if (result.hasText || !allowOcr) return PdfPageHits(result.matches)
         } else if (!allowOcr) {
             throw UnsupportedOperationException(PdfProtocol.ERROR_SEARCH_UNSUPPORTED)
         }
         val words = sandbox.recognizePageWords(file, pageIndex)
-        return withContext(Dispatchers.Default) { searchOcrText(words, term) }
+        return withContext(Dispatchers.Default) { PdfPageHits(searchOcrText(words, term), words.text) }
     }
 }
 

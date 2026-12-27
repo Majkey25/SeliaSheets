@@ -6,7 +6,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,6 +35,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -56,14 +66,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.ink.strokes.StrokeInput
@@ -81,13 +95,29 @@ import kotlinx.coroutines.withContext
 
 private val MINIATURE_WIDTH = 50.dp
 private val MINIATURE_HEIGHT = 66.dp
+private val TILE_WIDTH = 96.dp
+private val TILE_HEIGHT = 128.dp
+private val TILE_MIN_CELL = 104.dp
 private const val MAX_THUMBNAILS = 96
+// Large previews hold about five times as many pixels.
+private const val MAX_LARGE_THUMBNAILS = 32
 private const val THUMBNAIL_REFRESH_DELAY_MS = 400L
 
-private fun recentThumbnails(): MutableMap<Pair<String, Long>, PageThumbnail> =
+/** What a page in the contents can do. The list row and the overview tile share it. */
+private class ContentsPageActions(
+    val select: (String) -> Unit,
+    val bookmark: (String, Boolean) -> Unit,
+    val rename: (PageEntity) -> Unit,
+    val assign: (PageEntity) -> Unit,
+    val move: (pageId: String, offset: Int) -> Unit,
+    val duplicate: (String) -> Unit,
+    val delete: (PageEntity) -> Unit,
+)
+
+private fun recentThumbnails(limit: Int): MutableMap<Pair<String, Long>, PageThumbnail> =
     object : LinkedHashMap<Pair<String, Long>, PageThumbnail>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Long>, PageThumbnail>): Boolean =
-            size > MAX_THUMBNAILS
+            size > limit
     }
 
 @Composable
@@ -99,10 +129,6 @@ internal fun PageLocationBar(
     enabled: Boolean = true,
 ) {
     val page = state.selectedPage ?: return
-    val bookmarkDescription =
-        stringResource(if (page.bookmarked) R.string.remove_page_bookmark else R.string.bookmark_page)
-    val bookmarkState =
-        stringResource(if (page.bookmarked) R.string.bookmarked else R.string.not_bookmarked)
     Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -122,18 +148,34 @@ internal fun PageLocationBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(
-                onClick = { onBookmarkPage(page.id, !page.bookmarked) },
-                enabled = enabled,
-                modifier =
-                    Modifier.semantics {
-                        contentDescription = bookmarkDescription
-                        stateDescription = bookmarkState
-                    },
-            ) {
-                Text(if (page.bookmarked) "★" else "☆")
-            }
+            BookmarkButton(page, enabled, onBookmarkPage)
         }
+    }
+}
+
+@Composable
+private fun BookmarkButton(
+    page: PageEntity,
+    enabled: Boolean,
+    onBookmark: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val description =
+        stringResource(if (page.bookmarked) R.string.remove_page_bookmark else R.string.bookmark_page)
+    val state = stringResource(if (page.bookmarked) R.string.bookmarked else R.string.not_bookmarked)
+    IconButton(
+        onClick = { onBookmark(page.id, !page.bookmarked) },
+        enabled = enabled,
+        modifier = modifier.semantics {
+            contentDescription = description
+            stateDescription = state
+        },
+    ) {
+        Icon(
+            painterResource(if (page.bookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark),
+            contentDescription = null,
+            tint = if (page.bookmarked && enabled) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        )
     }
 }
 
@@ -152,6 +194,9 @@ internal fun ContentsPanel(
     loadPagePreview: suspend (String) -> PagePreviewData,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    grid: Boolean = false,
+    onGridChange: ((Boolean) -> Unit)? = null,
+    onAddPage: (() -> Unit)? = null,
 ) {
     var createChapter by rememberSaveable { mutableStateOf(false) }
     var renamePage by remember { mutableStateOf<PageEntity?>(null) }
@@ -164,7 +209,7 @@ internal fun ContentsPanel(
     var previewPage by remember(state.selectedPage?.id, state.selectedPage?.pageIndex, pageCount) {
         mutableFloatStateOf(((state.selectedPage?.pageIndex ?: 0) + 1).toFloat())
     }
-    val thumbnails = remember { recentThumbnails() }
+    val thumbnails = remember(grid) { recentThumbnails(if (grid) MAX_LARGE_THUMBNAILS else MAX_THUMBNAILS) }
     val previewNumber = previewPage.roundToInt().coerceIn(1, maxOf(1, pageCount))
     val visiblePages = if (bookmarksOnly) state.pages.filter(PageEntity::bookmarked) else state.pages
     if (jumpOpen) {
@@ -252,81 +297,151 @@ internal fun ContentsPanel(
         )
     }
 
-    LazyColumn(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.contents),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { createChapter = true }, enabled = enabled) { Text(stringResource(R.string.add_chapter)) }
+    val actions = ContentsPageActions(
+        select = onSelectPage,
+        bookmark = onBookmarkPage,
+        rename = { renamePage = it },
+        assign = { movePage = it },
+        move = onMovePage,
+        duplicate = onDuplicatePage,
+        delete = { deletePage = it },
+    )
+    val cell = TILE_MIN_CELL * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
+    val groups = remember(visiblePages) { visiblePages.groupBy(PageEntity::chapterId) }
+    val scroll = rememberLazyGridState()
+    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        // Leave the controls scrollable when the keyboard or large type limits the viewport.
+        val pinned = maxHeight >= 428.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        LaunchedEffect(state.selectedPage?.id, grid, bookmarksOnly, pinned) {
+            val current = state.selectedPage ?: return@LaunchedEffect
+            if (bookmarksOnly && !current.bookmarked) {
+                scroll.scrollToItem(0)
+                return@LaunchedEffect
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterChip(
-                    enabled = enabled,
-                    selected = bookmarksOnly,
-                    onClick = { bookmarksOnly = !bookmarksOnly },
-                    label = { Text(stringResource(R.string.contents_bookmarks_filter)) },
-                    modifier = Modifier.testTag("contents-bookmarks-filter"),
-                )
-                val jumpDescription = stringResource(R.string.contents_go_to_page)
-                val currentPosition = stringResource(R.string.page_of_pages, previewNumber, pageCount)
-                TextButton(onClick = { jumpOpen = true }, enabled = enabled && pageCount > 0,
-                    modifier = Modifier.weight(1f).testTag("contents-jump-page").semantics {
-                        contentDescription = jumpDescription
-                        stateDescription = currentPosition
-                    }) {
-                    Text(if (pageCount > 0) stringResource(R.string.contents_page_counter, previewNumber, pageCount)
-                        else stringResource(R.string.contents_go_to_page), maxLines = 1)
+            if (scroll.layoutInfo.visibleItemsInfo.any { it.key == current.id }) return@LaunchedEffect
+            var offset = if (pinned) 0 else 1
+            for (chapter in listOf(null) + state.chapters) {
+                val pages = groups[chapter?.id].orEmpty()
+                if (pages.isEmpty() && (chapter == null || bookmarksOnly)) continue
+                val position = pages.indexOfFirst { it.id == current.id }
+                if (position >= 0) {
+                    // Include the chapter title when opening near its first page.
+                    scroll.scrollToItem(if (position == 0) offset else offset + 1 + position)
+                    break
                 }
-            }
-            if (pageCount > 1) {
-                val sliderDescription = stringResource(R.string.contents_page_slider)
-                val positionDescription = stringResource(R.string.page_of_pages, previewNumber, pageCount)
-                Slider(
-                    enabled = enabled,
-                    value = previewPage.coerceIn(1f, pageCount.toFloat()),
-                    onValueChange = { if (enabled && it.isFinite()) previewPage = it.coerceIn(1f, pageCount.toFloat()) },
-                    onValueChangeFinished = {
-                        val number = previewPage.roundToInt().coerceIn(1, pageCount)
-                        if (enabled) state.pages.firstOrNull { it.pageIndex == number - 1 }?.let { onSelectPage(it.id) }
-                    },
-                    valueRange = 1f..pageCount.toFloat(),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("contents-page-slider").semantics {
-                        contentDescription = sliderDescription
-                        stateDescription = positionDescription
-                    },
-                )
-            }
-            HorizontalDivider()
-        }
-        if (bookmarksOnly && visiblePages.isEmpty()) {
-            item { Text(stringResource(R.string.contents_no_bookmarks), modifier = Modifier.padding(16.dp).testTag("contents-no-bookmarks")) }
-        }
-        val unfiled = visiblePages.filter { it.chapterId == null }
-        if (unfiled.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.unfiled), null) }
-            items(unfiled, key = PageEntity::id) { page ->
-                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, thumbnails, loadPagePreview, enabled)
+                offset += 1 + pages.size
             }
         }
-        state.chapters.forEach { chapter ->
-            val chapterPages = visiblePages.filter { it.chapterId == chapter.id }
-            if (bookmarksOnly && chapterPages.isEmpty()) return@forEach
-            item {
-                SectionHeader(chapter.title, Color(chapter.colorArgb), onDelete = { deleteChapter = chapter }, enabled = enabled)
+        val controls: @Composable () -> Unit = {
+            Column {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.contents),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        onAddPage?.let { add ->
+                            IconButton(onClick = add, enabled = enabled, modifier = Modifier.testTag("contents-add-page")) {
+                                Icon(painterResource(R.drawable.ic_page_add), stringResource(R.string.insert_pages_title))
+                            }
+                        }
+                        onGridChange?.let { change ->
+                            IconButton(
+                                onClick = { change(!grid) },
+                                enabled = enabled,
+                                modifier = Modifier.testTag("contents-layout"),
+                            ) {
+                                Icon(
+                                    painterResource(if (grid) R.drawable.ic_list_view else R.drawable.ic_grid_view),
+                                    stringResource(if (grid) R.string.contents_view_list else R.string.contents_view_grid),
+                                )
+                            }
+                        }
+                        TextButton(onClick = { createChapter = true }, enabled = enabled) {
+                            Text(stringResource(R.string.add_chapter))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        enabled = enabled,
+                        selected = bookmarksOnly,
+                        onClick = { bookmarksOnly = !bookmarksOnly },
+                        label = { Text(stringResource(R.string.contents_bookmarks_filter)) },
+                        modifier = Modifier.testTag("contents-bookmarks-filter"),
+                    )
+                    val jumpDescription = stringResource(R.string.contents_go_to_page)
+                    val currentPosition = stringResource(R.string.page_of_pages, previewNumber, pageCount)
+                    TextButton(onClick = { jumpOpen = true }, enabled = enabled && pageCount > 0,
+                        modifier = Modifier.weight(1f).testTag("contents-jump-page").semantics {
+                            contentDescription = jumpDescription
+                            stateDescription = currentPosition
+                        }) {
+                        Text(if (pageCount > 0) stringResource(R.string.contents_page_counter, previewNumber, pageCount)
+                            else stringResource(R.string.contents_go_to_page), maxLines = 1)
+                    }
+                }
+                if (pageCount > 1) {
+                    val sliderDescription = stringResource(R.string.contents_page_slider)
+                    val positionDescription = stringResource(R.string.page_of_pages, previewNumber, pageCount)
+                    Slider(
+                        enabled = enabled,
+                        value = previewPage.coerceIn(1f, pageCount.toFloat()),
+                        onValueChange = { if (enabled && it.isFinite()) previewPage = it.coerceIn(1f, pageCount.toFloat()) },
+                        onValueChangeFinished = {
+                            val number = previewPage.roundToInt().coerceIn(1, pageCount)
+                            if (enabled) state.pages.firstOrNull { it.pageIndex == number - 1 }?.let { onSelectPage(it.id) }
+                        },
+                        valueRange = 1f..pageCount.toFloat(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("contents-page-slider").semantics {
+                            contentDescription = sliderDescription
+                            stateDescription = positionDescription
+                        },
+                    )
+                }
+                HorizontalDivider()
             }
-            items(chapterPages, key = PageEntity::id) { page ->
-                ContentsPageRow(page, state, onSelectPage, onBookmarkPage, { renamePage = it }, { movePage = it }, onMovePage, onDuplicatePage, { deletePage = it }, thumbnails, loadPagePreview, enabled)
+        }
+        Column(Modifier.fillMaxSize()) {
+            if (pinned) controls()
+            LazyVerticalGrid(
+                columns = if (grid) GridCells.Adaptive(cell) else GridCells.Fixed(1),
+                state = scroll,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                fun pageItems(pages: List<PageEntity>) = items(pages, key = PageEntity::id) { page ->
+                    if (grid) {
+                        PageTile(page, state, actions, thumbnails, loadPagePreview, enabled)
+                    } else {
+                        ContentsPageRow(page, state, actions, thumbnails, loadPagePreview, enabled)
+                    }
+                }
+                if (!pinned) item(span = { GridItemSpan(maxLineSpan) }) { controls() }
+                if (bookmarksOnly && visiblePages.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { Text(stringResource(R.string.contents_no_bookmarks), modifier = Modifier.padding(16.dp).testTag("contents-no-bookmarks")) }
+                }
+                val unfiled = groups[null].orEmpty()
+                if (unfiled.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader(stringResource(R.string.unfiled), null) }
+                    pageItems(unfiled)
+                }
+                state.chapters.forEach { chapter ->
+                    val chapterPages = groups[chapter.id].orEmpty()
+                    if (bookmarksOnly && chapterPages.isEmpty()) return@forEach
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionHeader(chapter.title, Color(chapter.colorArgb), onDelete = { deleteChapter = chapter }, enabled = enabled)
+                    }
+                    pageItems(chapterPages)
+                }
             }
         }
     }
@@ -387,21 +502,23 @@ private fun SectionHeader(title: String, color: Color?, onDelete: (() -> Unit)? 
 /** A page preview whose ink is already an image, so scrolling the list does not read or trace strokes. */
 private class PageThumbnail(val content: PagePreviewData, val ink: ImageBitmap?)
 
-private fun thumbnailInk(page: PageEntity, strokes: List<StrokeEntity>, size: IntSize, strokeWidth: Float): ImageBitmap? {
+private fun thumbnailInk(page: PageEntity, strokes: List<StrokeEntity>, size: IntSize, minimumWidth: Float): ImageBitmap? {
     if (strokes.isEmpty() || size.width <= 0 || size.height <= 0) return null
     val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
     val scaleX = size.width.toFloat() / page.widthPoints
     val scaleY = size.height.toFloat() / page.heightPoints
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF27292D.toInt()
         style = Paint.Style.STROKE
-        this.strokeWidth = strokeWidth
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
     val path = android.graphics.Path()
     val input = StrokeInput()
     strokes.forEach { stroke ->
         val inputs = runCatching { InkCodec.decodeInputs(stroke.inputs) }.getOrNull() ?: return@forEach
+        paint.color = stroke.colorArgb
+        paint.strokeWidth = maxOf(stroke.size * scaleX, minimumWidth)
         path.rewind()
         repeat(inputs.size) { index ->
             inputs.populate(index, input)
@@ -412,15 +529,23 @@ private fun thumbnailInk(page: PageEntity, strokes: List<StrokeEntity>, size: In
     return bitmap.asImageBitmap()
 }
 
+/** The largest size inside [width] by [height] that keeps the page's proportions. */
+private fun miniatureSize(page: PageEntity, width: Dp, height: Dp): DpSize {
+    val point = minOf(width / page.widthPoints, height / page.heightPoints)
+    return DpSize(point * page.widthPoints, point * page.heightPoints)
+}
+
 @Composable
 private fun PageMiniature(
     page: PageEntity,
+    paperSize: DpSize,
     revision: Long,
     thumbnails: MutableMap<Pair<String, Long>, PageThumbnail>,
     loadPreview: suspend (String) -> PagePreviewData,
 ) {
     val density = LocalDensity.current
-    val pixels = with(density) { IntSize(MINIATURE_WIDTH.roundToPx(), MINIATURE_HEIGHT.roundToPx()) }
+    val pixels = with(density) { IntSize(paperSize.width.roundToPx(), paperSize.height.roundToPx()) }
+    val textScale = paperSize.width / MINIATURE_WIDTH
     val strokeWidth = with(density) { 0.8.dp.toPx() }
     val key = page.id to revision
     val thumbnail by
@@ -445,7 +570,7 @@ private fun PageMiniature(
         color = Color(0xFFFFFEFA),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD5D7DC)),
         modifier =
-            Modifier.size(MINIATURE_WIDTH, MINIATURE_HEIGHT).semantics {
+            Modifier.size(paperSize).semantics {
                 contentDescription = description
             },
     ) {
@@ -514,8 +639,8 @@ private fun PageMiniature(
                 Text(
                     text = text,
                     color = Color(0xFF34363A),
-                    fontSize = 3.5.sp,
-                    lineHeight = 4.5.sp,
+                    fontSize = 3.5.sp * textScale,
+                    lineHeight = 4.5.sp * textScale,
                     maxLines = 8,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier.fillMaxSize().padding(start = 4.dp, top = 5.dp, end = 4.dp, bottom = 5.dp),
@@ -535,125 +660,128 @@ private fun PageMiniature(
 private fun ContentsPageRow(
     page: PageEntity,
     state: EditorUiState,
-    onSelect: (String) -> Unit,
-    onBookmark: (String, Boolean) -> Unit,
-    onRename: (PageEntity) -> Unit,
-    onMove: (PageEntity) -> Unit,
-    onMovePage: (pageId: String, offset: Int) -> Unit,
-    onDuplicate: (String) -> Unit,
-    onDelete: (PageEntity) -> Unit,
+    actions: ContentsPageActions,
     thumbnails: MutableMap<Pair<String, Long>, PageThumbnail>,
     loadPagePreview: suspend (String) -> PagePreviewData,
     enabled: Boolean,
 ) {
-    val selected = state.selectedPage?.id == page.id
-    val pageIndex = state.pages.indexOfFirst { it.id == page.id }
-    var menu by remember { mutableStateOf(false) }
-    val actionsDescription = stringResource(R.string.page_actions, page.pageIndex + 1)
-    val bookmarkDescription =
-        stringResource(if (page.bookmarked) R.string.remove_page_bookmark else R.string.bookmark_page)
-    val bookmarkState =
-        stringResource(if (page.bookmarked) R.string.bookmarked else R.string.not_bookmarked)
+    val current = state.selectedPage?.id == page.id
     Surface(
-        onClick = { onSelect(page.id) },
+        onClick = { actions.select(page.id) },
         enabled = enabled,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag("page-thumbnail"),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag("page-thumbnail")
+            .semantics { selected = current },
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PageMiniature(
-                page = page,
-                revision = page.updatedAt,
-                thumbnails = thumbnails,
-                loadPreview = loadPagePreview,
-            )
+            Box(Modifier.size(MINIATURE_WIDTH, MINIATURE_HEIGHT), contentAlignment = Alignment.Center) {
+                PageMiniature(
+                    page = page,
+                    paperSize = miniatureSize(page, MINIATURE_WIDTH, MINIATURE_HEIGHT),
+                    revision = page.updatedAt,
+                    thumbnails = thumbnails,
+                    loadPreview = loadPagePreview,
+                )
+            }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(
                     page.title ?: stringResource(R.string.page_number, page.pageIndex + 1),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                 )
-                Text(
-                    stringResource(R.string.page_position, page.pageIndex + 1),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(
-                onClick = { onBookmark(page.id, !page.bookmarked) },
-                enabled = enabled,
-                modifier =
-                    Modifier.testTag("contents-bookmark").semantics {
-                        contentDescription = bookmarkDescription
-                        stateDescription = bookmarkState
-                    },
-            ) {
-                Text(if (page.bookmarked) "★" else "☆")
-            }
-            Box {
-                TextButton(
-                    onClick = { menu = true },
-                    enabled = enabled,
-                    modifier = Modifier.semantics { contentDescription = actionsDescription },
-                ) { Text("⋮") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        enabled = enabled,
-                        text = { Text(stringResource(R.string.rename_page)) },
-                        onClick = {
-                            menu = false
-                            onRename(page)
-                        },
+                if (!page.title.isNullOrBlank()) {
+                    Text(
+                        stringResource(R.string.page_position, page.pageIndex + 1),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    DropdownMenuItem(
-                        enabled = enabled,
-                        text = { Text(stringResource(R.string.move_to_chapter)) },
-                        onClick = {
-                            menu = false
-                            onMove(page)
-                        },
-                    )
-                    DropdownMenuItem(
-                        enabled = enabled && pageIndex > 0,
-                        text = { Text(stringResource(R.string.move_page_earlier)) },
-                        onClick = {
-                            menu = false
-                            onMovePage(page.id, -1)
-                        },
-                    )
-                    DropdownMenuItem(
-                        enabled = enabled && pageIndex >= 0 && pageIndex < state.pages.lastIndex,
-                        text = { Text(stringResource(R.string.move_page_later)) },
-                        onClick = {
-                            menu = false
-                            onMovePage(page.id, 1)
-                        },
-                    )
-                    DropdownMenuItem(
-                        enabled = enabled,
-                        text = { Text(stringResource(R.string.duplicate_page)) },
-                        onClick = {
-                            menu = false
-                            onDuplicate(page.id)
-                        },
-                    )
-                    if (state.pages.size > 1) {
-                        DropdownMenuItem(
-                            enabled = enabled,
-                            text = { Text(stringResource(R.string.delete_page)) },
-                            onClick = {
-                                menu = false
-                                onDelete(page)
-                            },
-                        )
-                    }
                 }
             }
+            BookmarkButton(page, enabled, actions.bookmark, Modifier.testTag("contents-bookmark"))
+            PageActionsMenu(page, state, actions, enabled)
+        }
+    }
+}
+
+/** A large preview, for finding a page by its look instead of its title. */
+@Composable
+private fun PageTile(
+    page: PageEntity,
+    state: EditorUiState,
+    actions: ContentsPageActions,
+    thumbnails: MutableMap<Pair<String, Long>, PageThumbnail>,
+    loadPagePreview: suspend (String) -> PagePreviewData,
+    enabled: Boolean,
+) {
+    val current = state.selectedPage?.id == page.id
+    Surface(
+        onClick = { actions.select(page.id) },
+        enabled = enabled,
+        color = if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(4.dp).testTag("page-thumbnail").semantics { selected = current },
+    ) {
+        Column(Modifier.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // Every tile reserves the same height, so rows with landscape pages stay aligned.
+            Box(Modifier.size(TILE_WIDTH, TILE_HEIGHT), contentAlignment = Alignment.Center) {
+                PageMiniature(
+                    page = page,
+                    paperSize = miniatureSize(page, TILE_WIDTH, TILE_HEIGHT),
+                    revision = page.updatedAt,
+                    thumbnails = thumbnails,
+                    loadPreview = loadPagePreview,
+                )
+            }
+            Text(
+                page.title ?: stringResource(R.string.page_number, page.pageIndex + 1),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp, top = 6.dp, end = 6.dp),
+            )
+            Row {
+                BookmarkButton(page, enabled, actions.bookmark, Modifier.testTag("contents-bookmark"))
+                PageActionsMenu(page, state, actions, enabled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageActionsMenu(page: PageEntity, state: EditorUiState, actions: ContentsPageActions, enabled: Boolean) {
+    val pageIndex = state.pages.indexOfFirst { it.id == page.id }
+    var menu by remember { mutableStateOf(false) }
+    val description = stringResource(R.string.page_actions, page.pageIndex + 1)
+
+    @Composable
+    fun Action(label: Int, available: Boolean, onClick: () -> Unit) {
+        DropdownMenuItem(
+            enabled = enabled && available,
+            text = { Text(stringResource(label)) },
+            onClick = {
+                menu = false
+                onClick()
+            },
+        )
+    }
+
+    Box {
+        IconButton(onClick = { menu = true }, enabled = enabled) {
+            Icon(painterResource(R.drawable.ic_more_vert), description)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            Action(R.string.rename_page, true) { actions.rename(page) }
+            Action(R.string.move_to_chapter, true) { actions.assign(page) }
+            Action(R.string.move_page_earlier, pageIndex > 0) { actions.move(page.id, -1) }
+            Action(R.string.move_page_later, pageIndex in 0 until state.pages.lastIndex) { actions.move(page.id, 1) }
+            Action(R.string.duplicate_page, true) { actions.duplicate(page.id) }
+            if (state.pages.size > 1) Action(R.string.delete_page, true) { actions.delete(page) }
         }
     }
 }

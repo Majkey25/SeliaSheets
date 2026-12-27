@@ -1644,14 +1644,17 @@ internal class EditorViewModel(
 
     fun assetFile(id: String): File = assets.file(id)
 
-    suspend fun loadPagePreview(pageId: String): PagePreviewData {
+    /** [detailed] renders an imported page at twice the size, for the large previews in the page overview. */
+    suspend fun loadPagePreview(pageId: String, detailed: Boolean = false): PagePreviewData {
+        val scale = if (detailed) 2 else 1
         val page = state.value.pages.firstOrNull { it.id == pageId }
         val pdfBackground =
             page?.pdfSourceId?.let { sourceId ->
                 val source = repository.getPdfSource(sourceId)
                 val pageIndex = page.pdfPageIndex ?: return@let null
                 thumbnailRender.withPermit {
-                    pdfSandbox.renderPage(assets.requireFile(source.assetId), pageIndex, 150, 200).asImageBitmap()
+                    pdfSandbox.renderPage(assets.requireFile(source.assetId), pageIndex, 150 * scale, 200 * scale)
+                        .asImageBitmap()
                 }
             }
         val content = repository.getPageContent(pageId, retain = false)

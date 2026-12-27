@@ -203,6 +203,19 @@ internal data class PageTextMatch(
     val elementId: String? = null,
 )
 
+internal data class NotebookPageCount(val notebookId: String, val pageCount: Int)
+
+/** A page whose text matches a search across the whole library. [text] is the complete matching field. */
+internal data class LibraryTextMatch(
+    val notebookId: String,
+    val notebookTitle: String,
+    val coverColor: String,
+    val favorite: Boolean,
+    val pageId: String,
+    val pageIndex: Int,
+    val text: String,
+)
+
 @Entity(
     tableName = "strokes",
     foreignKeys = [
