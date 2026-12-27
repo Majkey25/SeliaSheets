@@ -2,6 +2,10 @@
 
 All notable changes to PenJot are documented here.
 
+## [0.14.0] - 2026-12-27
+
+* Find pages across notebooks, search imported PDFs and return to the page you were reading. Save favorite pens and create a notebook without leaving search.
+
 ## [0.13.3] - 2026-12-26
 
 * SeliaSheets is now PenJot. Your notebooks, handwriting and existing backup files still work. New backups use the PenJot name.
