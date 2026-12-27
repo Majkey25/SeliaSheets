@@ -1,6 +1,7 @@
 package com.majkeylab.seliadocs.editor
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -52,10 +53,10 @@ class PageFlowTest {
         rule.onNodeWithTag("insert-note-page").performClick()
         if (usesSheet) openContents(compact)
         waitForPageCount(2)
-        rule.onNodeWithContentDescription("Page 2 actions").performClick()
+        openActions(2)
         rule.onNodeWithText("Duplicate page").performClick()
         waitForPageCount(3)
-        rule.onNodeWithContentDescription("Page 3 actions").performClick()
+        openActions(3)
         rule.onNodeWithText("Delete page").performClick()
         rule.onNodeWithText("Delete").performClick()
         waitForPageCount(2)
@@ -63,6 +64,13 @@ class PageFlowTest {
         if (usesSheet) pressBack()
         pressBack()
         rule.onNodeWithText("PenJot").assertIsDisplayed()
+    }
+
+    private fun openActions(page: Int) {
+        // The thumbnail can appear while the new page is loading and its controls are disabled.
+        val actions = rule.onNodeWithContentDescription("Page $page actions")
+        rule.waitUntil(5_000) { runCatching { actions.assertIsEnabled() }.isSuccess }
+        actions.performScrollTo().assertIsDisplayed().performClick()
     }
 
     private fun createNotebook(title: String) {

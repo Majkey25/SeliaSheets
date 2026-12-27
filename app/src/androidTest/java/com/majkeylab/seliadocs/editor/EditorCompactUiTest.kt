@@ -1339,10 +1339,21 @@ class EditorCompactUiTest {
                     rule.onNodeWithContentDescription("Open $title").fetchSemanticsNode()
                 }.isSuccess
             }
-            rule.onNodeWithContentDescription("Open $title").performClick()
+            // The queued Add page can finish before Back. Resume can then open a blank page 2.
+            runBlocking {
+                val repository = SeliaDocsRepository(SeliaDocsDatabase.get(rule.activity.application))
+                val book = repository.getAllNotebooks().single { it.title == title }
+                val firstPage = repository.getPages(book.id).first()
+                assertEquals(draft, repository.getBlocks(firstPage.id).single().text)
+            }
+            rule.onNodeWithTag("library-search").performTextReplacement(draft)
+            val match = rule.onNodeWithTag("library-page-match")
+            rule.waitUntil(15_000) { runCatching { match.assertIsDisplayed() }.isSuccess }
+            match.assertTextContains(title).assertTextContains("Page 1").performClick()
+            rule.waitUntil(15_000) { hasTag("editor-top-bar") }
             selectTool("type")
             rule.waitUntil(15_000) {
-                runCatching { rule.onNodeWithTag("page-text").fetchSemanticsNode() }.isSuccess
+                runCatching { rule.onNodeWithTag("page-text").assertIsEnabled().assertTextContains(draft) }.isSuccess
             }
             rule.onNodeWithTag("page-text").assertTextContains(draft)
         } finally {
