@@ -90,9 +90,9 @@ class LibraryFlowTest {
 
     @Test
     fun creatingNotebookClearsSearchAndShowsTheNewNotebook() {
-        rule.onNodeWithText("Search notebooks").performTextInput("Unmatched query ${System.nanoTime()}")
+        rule.onNodeWithText("Search notebooks and pages").performTextInput("Unmatched query ${System.nanoTime()}")
         createNotebook("New subject ${System.nanoTime()}")
-        rule.onNodeWithText("Search notebooks").assertIsDisplayed()
+        rule.onNodeWithText("Search notebooks and pages").assertIsDisplayed()
     }
 
     @Test

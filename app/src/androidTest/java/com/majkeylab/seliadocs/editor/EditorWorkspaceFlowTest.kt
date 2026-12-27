@@ -395,6 +395,26 @@ class EditorWorkspaceFlowTest {
         }
     }
 
+    @Test fun sameNotebookBesideOpensAnEditablePageAndClosingItKeepsThePrimaryPosition() {
+        val titles = fixture()
+        val firstPage = requireNotNull(editor(0).state.value.selectedPage).id
+        val nextPage = runBlocking { repository().addPage(notebooks.first()) }
+        val primary = editor(0)
+        rule.waitUntil(10_000) { primary.state.value.pages.size == 2 }
+        rule.runOnUiThread { primary.selectPage(nextPage) }
+        rule.waitUntil(10_000) { holder(0).selectedPage.value == nextPage }
+        openBeside(titles.first)
+        rule.waitUntil(10_000) {
+            holder(1).selectedPage.value == firstPage &&
+                runCatching { paneNode(1, "workspace-read-only").assertDoesNotExist() }.isSuccess
+        }
+
+        rule.onNode(hasText("Close pane") and inPane(1)).performClick()
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("secondary-editor").fetchSemanticsNode() }.isFailure }
+        val positions = com.majkeylab.seliadocs.data.ReadingPositions.create(rule.activity)
+        rule.waitUntil(10_000) { positions.pageFor(notebooks.first()) == nextPage }
+    }
+
     @Test fun failedSecondarySaveKeepsBothPanesAndRetryFinishesSettings() {
         val titles = fixture()
         openBeside(titles.second)

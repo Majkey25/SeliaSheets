@@ -24,10 +24,18 @@
     <string name="pdf_selection_hint">Use Lasso to underline or circle PDF text, then copy or mark it.</string>
     <string name="untitled_notebook">Untitled notebook</string>
     <string name="search_notebooks">Search notebooks</string>
+    <string name="search_library">Search notebooks and pages</string>
+    <string name="search_pages_minimum">Type at least %1$d characters to search inside pages.</string>
     <string name="no_notebooks">Your shelf is empty</string>
     <string name="no_notebooks_hint">Create a notebook and choose its cover and paper.</string>
     <string name="no_matching_notebooks">No matching notebooks</string>
     <string name="no_matching_notebooks_hint">Try a different name or clear the search.</string>
+    <string name="no_matching_pages">No matching notebooks or pages</string>
+    <string name="no_matching_pages_hint">Try another word. Shelf search skips handwriting and PDF text. Open the notebook to search the PDF.</string>
+    <string name="inside_notebooks">Inside notebooks</string>
+    <string name="more_page_matches">Show more matching pages</string>
+    <string name="edited_today">Today</string>
+    <string name="notebook_details">%1$s · %2$s</string>
     <string name="trash_empty">Trash is empty</string>
     <string name="trash_empty_hint">Notebooks moved to Trash appear here.</string>
     <string name="cover_color">Cover color</string>
@@ -432,4 +440,10 @@
     <string name="swipe_pages">Swipe to turn pages</string>
     <string name="quick_tools">Show quick controls</string>
     <string name="library_list">Use a list instead of covers</string>
+    <string name="resume_pages">Open notebooks at the last page</string>
+    <string name="contents_view_grid">Show large page previews</string>
+    <string name="contents_view_list">Show pages as a list</string>
+    <string name="save_pen">Save pen</string>
+    <string name="remove_pen">Remove pen</string>
+    <string name="saved_pen">Saved %1$s, %2$s, %3$s pt, %4$d%% opacity</string>
 </resources>

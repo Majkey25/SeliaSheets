@@ -54,6 +54,9 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             paperNumbers = preferences[Keys.paperNumbers] ?: true,
             swipePages = preferences[Keys.swipePages] ?: true,
             quickTools = preferences[Keys.quickTools] ?: true,
+            savedPens = decodeSavedPens(preferences[Keys.savedPens]),
+            resumePages = preferences[Keys.resumePages] ?: true,
+            contentsGrid = preferences[Keys.contentsGrid] ?: false,
             libraryList = preferences[Keys.libraryList] ?: false,
             defaultCoverColor =
                 enumValue(preferences[Keys.defaultCoverColor], CoverColor.PERIWINKLE),
@@ -91,6 +94,9 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
         preferences[Keys.paperNumbers] = value.paperNumbers
         preferences[Keys.swipePages] = value.swipePages
         preferences[Keys.quickTools] = value.quickTools
+        preferences[Keys.savedPens] = encodeSavedPens(value.savedPens)
+        preferences[Keys.resumePages] = value.resumePages
+        preferences[Keys.contentsGrid] = value.contentsGrid
         preferences[Keys.libraryList] = value.libraryList
         preferences[Keys.defaultCoverColor] = value.defaultCoverColor.name
         preferences[Keys.defaultCoverPattern] = value.defaultCoverPattern.name
@@ -148,6 +154,9 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
         val paperNumbers = booleanPreferencesKey("paper_numbers")
         val swipePages = booleanPreferencesKey("swipe_pages")
         val quickTools = booleanPreferencesKey("quick_tools")
+        val savedPens = stringPreferencesKey("saved_pens")
+        val resumePages = booleanPreferencesKey("resume_pages")
+        val contentsGrid = booleanPreferencesKey("contents_grid")
         val libraryList = booleanPreferencesKey("library_list")
         val defaultCoverColor = stringPreferencesKey("default_cover_color")
         val defaultCoverPattern = stringPreferencesKey("default_cover_pattern")

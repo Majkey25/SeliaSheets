@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -87,6 +88,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -117,6 +119,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.ElementKind
+import com.majkeylab.seliadocs.data.ReadingPositions
 import com.majkeylab.seliadocs.data.TEXT_ELEMENT_MAX_LENGTH
 import com.majkeylab.seliadocs.documents.WORD_DOCUMENT_MIME
 import com.majkeylab.seliadocs.documents.POWERPOINT_MIME
@@ -126,7 +129,6 @@ import com.majkeylab.seliadocs.recognition.RecognitionLanguage
 import com.majkeylab.seliadocs.recognition.RecognitionModelManager
 import com.majkeylab.seliadocs.settings.AppSettings
 import com.majkeylab.seliadocs.settings.ToolDock
-import com.majkeylab.seliadocs.settings.DefaultTool
 import com.majkeylab.seliadocs.settings.HIGHLIGHTER_WIDTH_RANGE
 import com.majkeylab.seliadocs.settings.PEN_WIDTH_RANGE
 import java.util.UUID
@@ -471,12 +473,8 @@ internal fun EditorRoute(
     readOnlyPageId: String? = null,
 ) {
     val application = LocalContext.current.applicationContext as Application
-    val initialTool =
-        when (settings.defaultTool) {
-            DefaultTool.PEN -> EditorTool.PEN
-            DefaultTool.PENCIL -> EditorTool.PENCIL
-            DefaultTool.HIGHLIGHTER -> EditorTool.HIGHLIGHTER
-        }
+    val initialTool = settings.defaultTool.editorTool
+    val readingPositions = remember(application) { ReadingPositions.create(application) }
     val holderFactory = remember { viewModelFactory { initializer { EditorSessionHolder(createSavedStateHandle()) } } }
     val recognizerProvider: suspend (RecognitionLanguage) -> InkTextRecognizer =
         remember(recognitionModelManager) {
@@ -496,7 +494,14 @@ internal fun EditorRoute(
                         sessionHolder::mutationsAllowed,
                         recognizerProvider,
                     ).also { editor ->
-                        (sessionHolder.inlineTextDraft.value?.pageId ?: sessionHolder.selectedPage.value)?.let(editor::selectPage)
+                        // Choose the page before anything is shown. Doing it later would first draw page 1.
+                        // A page open in the other pane is read-only here, so it is no place to resume.
+                        val page = sessionHolder.inlineTextDraft.value?.pageId
+                            ?: sessionHolder.selectedPage.value
+                            ?: initialPageId
+                            ?: readingPositions.pageFor(notebookId)
+                                ?.takeIf { settings.resumePages && it != readOnlyPageId }
+                        page?.let(editor::selectPage)
                     }
                 }
             }
@@ -507,6 +512,12 @@ internal fun EditorRoute(
         val currentPageId = editorState.selectedPage?.id
         SideEffect {
             editorState.selectedPageId?.let { sessionHolder.selectedPage.value = it }
+        }
+        LaunchedEffect(readingPositions, notebookId, currentPageId, ownsTextFocus) {
+            // Two panes can show one notebook, so the pane in use decides. The state of the previous
+            // notebook can stay for a moment after a pane changes notebooks.
+            editorState.selectedPage?.takeIf { ownsTextFocus && it.notebookId == notebookId }
+                ?.let { readingPositions.remember(notebookId, it.id) }
         }
         LaunchedEffect(editorViewModel, initialPageId) {
             if (initialPageId != null) {
@@ -969,29 +980,42 @@ private fun EditorScreen(
             },
         )
     }
+    val contents: @Composable (sheet: Boolean, modifier: Modifier) -> Unit = { sheet, modifier ->
+        ContentsPanel(
+            enabled = inputEnabled,
+            state = state,
+            onSelectPage = {
+                selectPage(it)
+                if (sheet) contentsOpen = false
+            },
+            onCreateChapter = viewModel::createChapter,
+            onDeleteChapter = viewModel::deleteChapter,
+            onRenamePage = viewModel::renamePage,
+            onBookmarkPage = viewModel::setPageBookmarked,
+            onAssignPage = viewModel::assignPageToChapter,
+            onMovePage = movePage,
+            onDuplicatePage = duplicatePage,
+            onDeletePage = deletePage,
+            loadPagePreview = { pageId -> viewModel.loadPagePreview(pageId, detailed = settings.contentsGrid) },
+            modifier = modifier,
+            grid = settings.contentsGrid,
+            onGridChange = { grid -> onUpdateSettings { it.copy(contentsGrid = grid) } },
+            // The top bar beside the panel already adds pages; the sheet covers it.
+            onAddPage = if (sheet) {
+                {
+                    contentsOpen = false
+                    addPage()
+                }
+            } else null,
+        )
+    }
     if (contentsOpen) {
         ModalBottomSheet(
             onDismissRequest = { contentsOpen = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            ContentsPanel(
-                enabled = inputEnabled,
-                state = state,
-                onSelectPage = {
-                    selectPage(it)
-                    contentsOpen = false
-                },
-                onCreateChapter = viewModel::createChapter,
-                onDeleteChapter = viewModel::deleteChapter,
-                onRenamePage = viewModel::renamePage,
-                onBookmarkPage = viewModel::setPageBookmarked,
-                onAssignPage = viewModel::assignPageToChapter,
-                onMovePage = movePage,
-                onDuplicatePage = duplicatePage,
-                onDeletePage = deletePage,
-                loadPagePreview = viewModel::loadPagePreview,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 720.dp),
-            )
+            contents(true, Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 720.dp))
         }
     }
     val onAddImage = {
@@ -1029,6 +1053,7 @@ private fun EditorScreen(
                 WritingShortcuts(
                     toolbarState, settings, inputEnabled, viewModel::setFingerDrawing,
                     onUpdateSettings, { fitRequest++ }, { focused = true }, selectPreviousPage, selectNextPage,
+                    selectTool,
                 )
             }
         }
@@ -1292,92 +1317,12 @@ private fun EditorScreen(
                         Text(stringResource(R.string.editor_loading))
                     }
                 }
-                windowClass == SeliaWindowClass.EXPANDED && editable -> {
-                    Row(Modifier.fillMaxSize().padding(padding)) {
-                        if (!focused) ContentsPanel(
-                            enabled = inputEnabled,
-                            state = state,
-                            onSelectPage = selectPage,
-                            onCreateChapter = viewModel::createChapter,
-                            onDeleteChapter = viewModel::deleteChapter,
-                            onRenamePage = viewModel::renamePage,
-                            onBookmarkPage = viewModel::setPageBookmarked,
-                            onAssignPage = viewModel::assignPageToChapter,
-                            onMovePage = movePage,
-                            onDuplicatePage = duplicatePage,
-                            onDeletePage = deletePage,
-                            loadPagePreview = viewModel::loadPagePreview,
-                            modifier = Modifier.width(320.dp).fillMaxHeight(),
-                        )
-                        if (!focused) VerticalDivider()
-                        PageCanvas(
-                            display = display,
-                            fitRequest = fitRequest,
-                            inkCanvases = inkCanvases,
-                            inkCache = viewModel.inkCache,
-                            page = state.selectedPage,
-                            pageNumber = state.pages.indexOf(state.selectedPage) + 1,
-                            pageCount = state.pages.size,
-                            strokes = state.selectedStrokes,
-                            elements = state.selectedElements,
-                            blocks = state.selectedBlocks,
-                            selectedStrokeIds = if (inputEnabled) state.selectedStrokeIds else emptySet(),
-                            selectedElementId = if (inputEnabled) state.selectedElementId else null,
-                            smartShapePreviewId = state.smartShapePreviewId,
-                            ocrSearchHighlight = state.ocrSearchHighlight,
-                            pdfSearchHighlight = state.pdfSearchHighlight,
-                            pdfSelection = state.pdfSelection,
-                            pdfRegion = state.pdfRegion,
-                            fingerDrawing = editable && state.notebook?.fingerDrawing == true,
-                            tool = state.tool,
-                            penWidth = settings.penWidth,
-                            highlighterWidth = settings.highlighterWidth,
-                            penColorArgb = settings.penColorArgb,
-                            highlighterColorArgb = settings.highlighterColorArgb,
-                            pageTransitionEnabled = settings.pageTransition,
-                            onPreviousPage = { if (!workspaceBusy) selectPreviousPage() },
-                            onNextPage = { if (!workspaceBusy) selectNextPage() },
-                            onStrokeFinished = onStrokeFinished,
-                            onEraseFinished = viewModel::eraseStrokes,
-                            onSelectContent = { pageId, points -> viewModel.selectContent(pageId, points, settings.imageOcr) },
-                            onMoveSelection = viewModel::moveSelectedStrokes,
-                            onPageTextChanged = viewModel::updatePageText,
-                            onCommitElementTransform = viewModel::updateSelectedElement,
-                            onSelectElement = viewModel::selectElement,
-                            assetFile = viewModel::assetFile,
-                            onPageTextDraftChanged = { pageId, value ->
-                                state.pageContentReady && pageId == state.selectedPage?.id && (!editable || sessionHolder.acceptDraft(pageId, value))
-                            },
-                            initialPageTextDraft = sessionHolder.draftFor(state.selectedPage?.id),
-                            pageContentReady = state.pageContentReady,
-                            pageContentRevision = state.selectedPageContentRevision,
-                            pageTextInputEnabled = inputEnabled,
-                            pageTextFocusEnabled = ownsTextFocus && editable,
-                            initialViewport = sessionHolder.viewportFor(state.selectedPage?.id),
-                            onViewportChanged = sessionHolder::rememberViewport,
-                            textPlacementEnabled = inlineTextDraft != null && inlineTextTargetReady,
-                            textPlacementInputEnabled = inputEnabled && ownsTextFocus,
-                            textEditingElement = textEditingElement,
-                            initialInlineTextDraft = inlineTextDraft,
-                            onTextPlacementDraftChanged = { pageId, elementId, point, text ->
-                                inputEnabled && ownsTextFocus &&
-                                    sessionHolder.beginInlineText(InlineTextDraft(pageId, elementId, point, text))
-                            },
-                            onTextPlacementFinished = finishInlineText,
-                            loadPdfPage = viewModel::renderPdfPage,
-                            loadPdfArea = viewModel::renderPdfArea,
-                            onCommitInkTransform = { transform ->
-                                viewModel.transformSelectedStrokes(
-                                    transform.scale,
-                                    transform.rotationDegrees,
-                                )
-                            },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
+                else -> Row(Modifier.fillMaxSize().padding(padding)) {
+                    if (windowClass == SeliaWindowClass.EXPANDED && editable && !focused) {
+                        contents(false, Modifier.width(320.dp).fillMaxHeight())
+                        VerticalDivider()
                     }
-                }
-                else -> {
-                    Column(Modifier.fillMaxSize().padding(padding)) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
                         if (windowClass == SeliaWindowClass.MEDIUM && editable && !focused) {
                             PageLocationBar(
                                 enabled = inputEnabled,
@@ -1524,12 +1469,21 @@ private fun CompactEditorTopBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("editor-top-bar-title"),
                             )
-                            Text(
-                                text = position,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = position,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                // Shows that the title opens the contents.
+                                Icon(
+                                    painterResource(R.drawable.ic_expand_more),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -1717,8 +1671,7 @@ internal fun CompactEditorPalette(
                 enabled = enabled,
                 settings = settings,
                 onUpdate = onUpdateSettings,
-                modifier = Modifier.fillMaxWidth().windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal))
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal)),
             )
         }
     }
@@ -1907,12 +1860,10 @@ private fun BrushOptions(
     val widthLabel = stringResource(if (highlighter) R.string.highlighter_width else R.string.pen_width)
     var customColorOpen by rememberSaveable(tool) { mutableStateOf(false) }
     val colors = if (highlighter) HIGHLIGHTER_COLORS else PEN_COLOR_OPTIONS
-    Row(
-        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val stacked = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() >= 520.dp }
+    val sliders: @Composable RowScope.() -> Unit = {
         BrushWidthControl(
+            modifier = if (stacked) Modifier.weight(1f) else Modifier.width(196.dp),
             enabled = enabled,
             label = widthLabel,
             value = currentWidth,
@@ -1927,6 +1878,20 @@ private fun BrushOptions(
                 }
             }
         }
+        BrushOpacityControl(currentColor, highlighter, enabled,
+            modifier = if (stacked) Modifier.weight(1f) else Modifier.width(160.dp),
+        ) { alpha ->
+            onUpdate { current ->
+                if (highlighter) {
+                    current.copy(highlighterColorArgb = (alpha shl 24) or (current.highlighterColorArgb and 0x00FFFFFF))
+                } else {
+                    current.copy(penColorArgb = (alpha shl 24) or (current.penColorArgb and 0x00FFFFFF))
+                }
+            }
+        }
+    }
+    val palette: @Composable () -> Unit = {
+        SavePenButton(tool, settings, enabled, onUpdate)
         colors.forEach { (tag, labelResource, colorArgb) ->
             val selectedColor =
                 (currentColor and 0x00FFFFFF) == (colorArgb and 0x00FFFFFF)
@@ -1952,21 +1917,12 @@ private fun BrushOptions(
                 }
             }
         }
-        TextButton(
+        IconButton(
             onClick = { customColorOpen = true },
             enabled = enabled,
-            modifier = Modifier.heightIn(min = 48.dp).testTag("brush-custom-color"),
+            modifier = Modifier.size(48.dp).testTag("brush-custom-color"),
         ) {
-            Text(stringResource(R.string.brush_custom_color))
-        }
-        BrushOpacityControl(currentColor, highlighter, enabled) { alpha ->
-            onUpdate { current ->
-                if (highlighter) {
-                    current.copy(highlighterColorArgb = (alpha shl 24) or (current.highlighterColorArgb and 0x00FFFFFF))
-                } else {
-                    current.copy(penColorArgb = (alpha shl 24) or (current.penColorArgb and 0x00FFFFFF))
-                }
-            }
+            Icon(painterResource(R.drawable.ic_palette), stringResource(R.string.brush_custom_color))
         }
         if (!highlighter) {
             val smartShapesLabel = stringResource(R.string.smart_shapes)
@@ -1978,7 +1934,7 @@ private fun BrushOptions(
                 shape = RoundedCornerShape(12.dp),
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
+                        .size(48.dp)
                         .testTag("brush-shape-assist")
                         .semantics {
                             role = Role.Switch
@@ -1986,9 +1942,27 @@ private fun BrushOptions(
                             contentDescription = smartShapesLabel
                         },
             ) {
-                Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(smartShapesLabel, style = MaterialTheme.typography.labelLarge)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_shapes), null)
                 }
+            }
+        }
+    }
+    Column(modifier.padding(vertical = 4.dp)) {
+        if (stacked) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), content = sliders)
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) { palette() }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                sliders()
+                palette()
             }
         }
     }
@@ -2012,14 +1986,16 @@ private fun BrushOptions(
 }
 
 @Composable
-private fun BrushOpacityControl(colorArgb: Int, highlighter: Boolean, enabled: Boolean, onChange: (Int) -> Unit) {
+private fun BrushOpacityControl(
+    colorArgb: Int, highlighter: Boolean, enabled: Boolean, modifier: Modifier, onChange: (Int) -> Unit,
+) {
     val alpha = colorArgb ushr 24
     val range = if (highlighter) 10f..80f else 1f..100f
     var opacity by remember(alpha, highlighter) { mutableFloatStateOf((alpha * 100f / 255f).coerceIn(range)) }
     val label = stringResource(if (highlighter) R.string.highlighter_opacity else R.string.brush_opacity)
     val description = stringResource(R.string.highlighter_opacity_value, opacity.roundToInt())
     Column(
-        Modifier.width(160.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+        modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(description, style = MaterialTheme.typography.labelMedium)
@@ -2130,6 +2106,7 @@ private fun BrushColorDialog(colorArgb: Int, enabled: Boolean, onDismiss: () -> 
 
 @Composable
 private fun BrushWidthControl(
+    modifier: Modifier,
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -2140,7 +2117,7 @@ private fun BrushWidthControl(
     var sliderValue by remember(value) { mutableFloatStateOf(value) }
     val description = stringResource(R.string.setting_value, label, sliderValue.roundToInt())
     Column(
-        Modifier.width(196.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+        modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(description, style = MaterialTheme.typography.labelMedium)
@@ -2252,7 +2229,7 @@ internal fun EditorToolBar(
                                 tool,
                                 settings,
                                 onUpdateSettings,
-                                Modifier.width(520.dp).horizontalScroll(rememberScrollState()),
+                                Modifier.width(520.dp),
                                 enabled = enabled,
                             )
                             EditorTool.ERASER ->
@@ -2556,7 +2533,7 @@ private fun shapeLabel(kind: ShapeKind): String =
     )
 
 @Composable
-private fun toolLabel(tool: EditorTool): String =
+internal fun toolLabel(tool: EditorTool): String =
     stringResource(
         when (tool) {
             EditorTool.TYPE -> R.string.tool_type
@@ -2568,7 +2545,7 @@ private fun toolLabel(tool: EditorTool): String =
         },
     )
 
-private fun toolIcon(tool: EditorTool): Int =
+internal fun toolIcon(tool: EditorTool): Int =
     when (tool) {
         EditorTool.TYPE -> R.drawable.ic_text_fields
         EditorTool.PEN -> R.drawable.ic_stylus

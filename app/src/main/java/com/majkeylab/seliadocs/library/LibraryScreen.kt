@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -51,24 +54,34 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.Collator
+import java.time.ZonedDateTime
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.data.CoverColor
@@ -76,6 +89,8 @@ import com.majkeylab.seliadocs.data.CoverPattern
 import com.majkeylab.seliadocs.data.NotebookEntity
 import com.majkeylab.seliadocs.settings.AppSettings
 import com.majkeylab.seliadocs.ui.coverColorValue
+import com.majkeylab.seliadocs.ui.NotebookPreview
+import com.majkeylab.seliadocs.ui.templateLabel
 
 private enum class LibraryOrder(val label: Int) {
     PINNED(R.string.sort_favorite),
@@ -89,11 +104,16 @@ internal fun LibraryScreen(
     settings: AppSettings,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onOpenNotebook: (String) -> Unit,
+    onOpenPage: (notebookId: String, pageId: String) -> Unit,
     onSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
     var favorites by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(viewModel, settings.imageOcr, favorites) {
+        viewModel.setSearchOptions(settings.imageOcr, favorites)
+    }
     var order by rememberSaveable { mutableStateOf(LibraryOrder.PINNED) }
     val visible = remember(state.notebooks, favorites, order, state.trash) {
         val books = if (favorites && !state.trash) state.notebooks.filter { it.favorite } else state.notebooks
@@ -106,7 +126,11 @@ internal fun LibraryScreen(
             }
         }
     }
+    val pageMatches = remember(state.pageMatches, favorites) {
+        if (favorites) state.pageMatches.filter(LibraryPageMatch::favorite) else state.pageMatches
+    }
     var createOpen by rememberSaveable { mutableStateOf(false) }
+    var starterTemplate by rememberSaveable { mutableStateOf<NotebookTemplate?>(null) }
     var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     val renameTarget = state.notebooks.firstOrNull { it.id == renameTargetId }
     var deleteTarget by remember { mutableStateOf<NotebookEntity?>(null) }
@@ -124,7 +148,14 @@ internal fun LibraryScreen(
 
     if (createOpen) {
         CreateNotebookDialog(
-            defaults = settings,
+            defaults = starterTemplate?.let {
+                settings.copy(
+                    defaultCoverColor = it.coverColor,
+                    defaultCoverPattern = it.coverPattern,
+                    defaultPaper = it.paper,
+                    defaultOrientation = it.orientation,
+                )
+            } ?: settings,
             onDismiss = { createOpen = false },
             onCreate = {
                 favorites = false
@@ -179,7 +210,7 @@ internal fun LibraryScreen(
                 if (!state.trash) {
                     val description = stringResource(R.string.new_notebook)
                     FloatingActionButton(
-                        onClick = { createOpen = true },
+                        onClick = { starterTemplate = null; createOpen = true },
                         modifier = Modifier.semantics { contentDescription = description },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -194,8 +225,15 @@ internal fun LibraryScreen(
             },
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (visible.isEmpty()) {
-                    EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
+                if (visible.isEmpty() && pageMatches.isEmpty()) {
+                    if (state.loaded && !state.trash && state.query.isBlank() && !favorites && !state.failed) {
+                        StarterShelf(modifier = Modifier.align(Alignment.TopCenter)) {
+                            starterTemplate = it
+                            createOpen = true
+                        }
+                    } else if (state.loaded && !state.searchingPages && !state.pageSearchFailed) {
+                        EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
+                    }
                 } else {
                     val columns =
                         if (settings.libraryList || LocalDensity.current.fontScale * settings.interfaceTextScale >= 1.5f) {
@@ -213,17 +251,45 @@ internal fun LibraryScreen(
                         items(visible, key = NotebookEntity::id) { notebook ->
                             NotebookCover(
                                 notebook = notebook,
+                                details = notebookDetails(notebook, state.pageCounts[notebook.id]),
                                 list = settings.libraryList,
                                 effects = settings.paperEffects,
                                 onOpen = { onOpenNotebook(notebook.id) },
                                 onActions = { actionTarget = notebook },
                             )
                         }
+                        if (pageMatches.isNotEmpty()) {
+                            item(key = "page-matches", span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    stringResource(R.string.inside_notebooks),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+                                )
+                            }
+                            items(
+                                pageMatches,
+                                key = { "page-${it.pageId}" },
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) { match ->
+                                PageMatchRow(match) {
+                                    scope.launch {
+                                        if (viewModel.canOpen(match)) onOpenPage(match.notebookId, match.pageId)
+                                    }
+                                }
+                            }
+                            if (state.morePages) {
+                                item(key = "more-pages", span = { GridItemSpan(maxLineSpan) }) {
+                                    TextButton(onClick = viewModel::morePages, modifier = Modifier.fillMaxWidth()) {
+                                        Text(stringResource(R.string.more_page_matches))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if (state.failed) {
+                if (state.failed || state.pageSearchFailed) {
                     Text(
-                        text = stringResource(R.string.library_error),
+                        text = stringResource(if (state.failed) R.string.library_error else R.string.search_failed),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp),
                     )
@@ -307,9 +373,12 @@ private fun LibraryTopBar(
                 }
             },
             shape = RoundedCornerShape(18.dp),
-            placeholder = { Text(stringResource(R.string.search_notebooks)) },
+            placeholder = { Text(stringResource(if (state.trash) R.string.search_notebooks else R.string.search_library)) },
+            supportingText = if (!state.trash && state.query.trim().length in 1 until PAGE_SEARCH_MIN_LENGTH) {
+                { Text(stringResource(R.string.search_pages_minimum, PAGE_SEARCH_MIN_LENGTH)) }
+            } else null,
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("library-search"),
         )
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -350,15 +419,57 @@ private fun LibraryTopBar(
 }
 
 @Composable
+private fun StarterShelf(modifier: Modifier, onChoose: (NotebookTemplate) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(144.dp),
+        modifier = modifier.widthIn(max = 800.dp).fillMaxWidth(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 100.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                stringResource(R.string.start_with_template),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        items(NotebookTemplate.entries, key = { it.name }) { template ->
+            val label = templateLabel(template)
+            Column(
+                Modifier.clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button) { onChoose(template) }.padding(vertical = 8.dp)
+                    .testTag("start-${template.name}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NotebookPreview(
+                    coverColor = template.coverColor,
+                    coverPattern = template.coverPattern,
+                    paper = template.paper,
+                    orientation = template.orientation,
+                    title = null,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth().height(104.dp),
+                )
+                Text(label, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Modifier = Modifier) {
+    val titlesOnly = state.trash || state.query.trim().length < PAGE_SEARCH_MIN_LENGTH
     val title = when {
-        state.query.isNotBlank() -> R.string.no_matching_notebooks
+        state.query.isNotBlank() -> if (titlesOnly) R.string.no_matching_notebooks else R.string.no_matching_pages
         state.trash -> R.string.trash_empty
         favorites -> R.string.no_favorites
         else -> R.string.no_notebooks
     }
     val hint = when {
-        state.query.isNotBlank() -> R.string.no_matching_notebooks_hint
+        state.query.isNotBlank() ->
+            if (titlesOnly) R.string.no_matching_notebooks_hint else R.string.no_matching_pages_hint
         state.trash -> R.string.trash_empty_hint
         favorites -> R.string.no_favorites_hint
         else -> R.string.no_notebooks_hint
@@ -377,9 +488,15 @@ private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Mo
             }),
             null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary,
         )
-        Text(stringResource(title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
         Text(
             stringResource(hint),
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -387,8 +504,56 @@ private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Mo
 }
 
 @Composable
+private fun notebookDetails(notebook: NotebookEntity, pageCount: Int?): String {
+    val date = lastEditedDate(notebook.updatedAt, ZonedDateTime.now()) ?: stringResource(R.string.edited_today)
+    if (pageCount == null) return date
+    val pages = pluralStringResource(R.plurals.backup_page_count, pageCount, pageCount)
+    return stringResource(R.string.notebook_details, pages, date)
+}
+
+@Composable
+private fun PageMatchRow(match: LibraryPageMatch, onOpen: () -> Unit) {
+    val marked = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+    val snippet = remember(match.snippet, marked) {
+        buildAnnotatedString {
+            append(match.snippet.text)
+            match.snippet.match?.let { addStyle(marked, it.first, it.last + 1) }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onOpen)
+            .testTag("library-page-match")
+            .heightIn(min = 56.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            Modifier.size(6.dp, 40.dp),
+            color = notebookCoverColor(match.coverColor),
+            shape = RoundedCornerShape(3.dp),
+        ) {}
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    match.notebookTitle, Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    stringResource(R.string.page_number, match.pageIndex + 1),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 private fun NotebookCover(
     notebook: NotebookEntity,
+    details: String,
     list: Boolean,
     effects: Boolean,
     onOpen: () -> Unit,
@@ -396,7 +561,10 @@ private fun NotebookCover(
 ) {
     val openDescription = stringResource(R.string.open_notebook, notebook.title)
     val actionsDescription = stringResource(R.string.notebook_actions, notebook.title)
-    val open = Modifier.clickable(role = Role.Button, onClick = onOpen).semantics { contentDescription = openDescription }
+    val open = Modifier.clickable(role = Role.Button, onClick = onOpen).semantics {
+        contentDescription = openDescription
+        stateDescription = details
+    }
     val menu: @Composable () -> Unit = {
         IconButton(onClick = onActions) {
             Icon(painterResource(R.drawable.ic_more_vert), actionsDescription)
@@ -412,10 +580,18 @@ private fun NotebookCover(
                 CoverPatternOverlay(notebook.coverPattern, Modifier.fillMaxSize())
                 Icon(painterResource(R.drawable.ic_notebook), null, Modifier.padding(9.dp), tint = Color(0xFF202124))
             }
-            Text(
-                notebook.title, Modifier.weight(1f).padding(horizontal = 14.dp),
-                style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(
+                    notebook.title,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
             if (notebook.favorite) Icon(painterResource(R.drawable.ic_star), null, tint = MaterialTheme.colorScheme.primary)
             menu()
         }
@@ -441,16 +617,24 @@ private fun NotebookCover(
                 Surface(
                     color = Color(0xFFFDFBF7),
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.fillMaxWidth().padding(end = 9.dp).heightIn(min = 66.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = 6.dp).heightIn(min = 66.dp),
                 ) {
-                    Text(
-                        text = notebook.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                    )
+                    Column(Modifier.padding(horizontal = 9.dp, vertical = 9.dp)) {
+                        Text(
+                            text = notebook.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = details,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF5E5A54),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

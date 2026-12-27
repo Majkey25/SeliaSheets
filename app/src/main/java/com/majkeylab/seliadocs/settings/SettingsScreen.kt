@@ -151,6 +151,9 @@ internal fun SettingsScreen(
                     SwitchSetting(stringResource(R.string.swipe_pages), settings.swipePages, "settings-swipe_pages") { enabled ->
                         onUpdate { it.copy(swipePages = enabled) }
                     }
+                    SwitchSetting(stringResource(R.string.resume_pages), settings.resumePages, "settings-resume_pages") { enabled ->
+                        onUpdate { it.copy(resumePages = enabled) }
+                    }
                     SwitchSetting(stringResource(R.string.paper_effects), settings.paperEffects, "settings-paper_effects") { enabled ->
                         onUpdate { it.copy(paperEffects = enabled) }
                     }

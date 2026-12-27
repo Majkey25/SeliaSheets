@@ -29,6 +29,9 @@ internal data class AppSettings(
     val paperNumbers: Boolean = true,
     val swipePages: Boolean = true,
     val quickTools: Boolean = true,
+    val savedPens: List<SavedPen> = emptyList(),
+    val resumePages: Boolean = true,
+    val contentsGrid: Boolean = false,
     val libraryList: Boolean = false,
     val defaultCoverColor: CoverColor = CoverColor.PERIWINKLE,
     val defaultCoverPattern: CoverPattern = CoverPattern.SOLID,
@@ -61,6 +64,7 @@ internal data class AppSettings(
             // Match the highlighter control's 10-80% opacity range without changing its RGB.
             highlighterColorArgb =
                 ((highlighterColorArgb ushr 24).coerceIn(26, 204) shl 24) or (highlighterColorArgb and 0x00FFFFFF),
+            savedPens = savedPens.map(SavedPen::validated).distinct().take(MAX_SAVED_PENS),
         )
 }
 

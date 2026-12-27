@@ -17,6 +17,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +45,7 @@ import com.majkeylab.seliadocs.ui.DARK_SURFACE_LUMINANCE
 import com.majkeylab.seliadocs.ui.OnboardingScreen
 import com.majkeylab.seliadocs.ui.NotebookOpeningCover
 import com.majkeylab.seliadocs.data.NotebookEntity
+import com.majkeylab.seliadocs.data.ReadingPositions
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -64,6 +66,11 @@ internal fun SeliaDocsApp(
     val loadedSettings by
         rootSettingsRepository.settings.collectAsStateWithLifecycle<AppSettings?>(initialValue = null)
     val settings = loadedSettings ?: AppSettings()
+    val readingPositions = remember(application) { ReadingPositions.create(application) }
+    val positionsLoaded by produceState(readingPositions.loaded, readingPositions) {
+        readingPositions.load()
+        value = true
+    }
     val recognitionModelStatus by rootRecognitionModelManager.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var settingsUpdateGeneration by remember { mutableIntStateOf(0) }
@@ -121,7 +128,7 @@ internal fun SeliaDocsApp(
         SideEffect {
             activity?.setSystemBarIconAppearance(colors.surface.luminance() < DARK_SURFACE_LUMINANCE, colors.background.luminance() < DARK_SURFACE_LUMINANCE)
         }
-        if (loadedSettings == null) {
+        if (loadedSettings == null || !positionsLoaded) {
             Surface(Modifier.fillMaxSize()) {}
             return@SeliaDocsTheme
         }
@@ -197,6 +204,11 @@ internal fun SeliaDocsApp(
                     onOpenNotebook = { id ->
                         openingNotebook = if (settings.pageTransition) libraryViewModel.state.value.notebooks.firstOrNull { it.id == id } else null
                         requestedPageId = null
+                        notebookId = id
+                    },
+                    onOpenPage = { id, pageId ->
+                        openingNotebook = null
+                        requestedPageId = pageId
                         notebookId = id
                     },
                     onSettings = { settingsOpen = true },

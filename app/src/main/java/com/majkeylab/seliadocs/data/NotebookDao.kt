@@ -94,6 +94,9 @@ internal interface NotebookDao {
     @Query("SELECT COUNT(*) FROM pages WHERE notebookId = :notebookId")
     suspend fun getPageCount(notebookId: String): Int
 
+    @Query("SELECT notebookId, COUNT(*) AS pageCount FROM pages GROUP BY notebookId")
+    fun observePageCounts(): Flow<List<NotebookPageCount>>
+
     @Query("UPDATE pages SET pageIndex = pageIndex + :offset WHERE notebookId = :notebookId")
     suspend fun offsetPageIndexes(notebookId: String, offset: Int)
 

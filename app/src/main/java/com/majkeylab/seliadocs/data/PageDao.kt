@@ -214,4 +214,46 @@ internal interface PageDao {
         limit: Int,
         includeImageOcr: Boolean,
     ): List<PageTextMatch>
+
+    @Query(
+        """SELECT EXISTS(SELECT 1 FROM pages JOIN notebooks ON notebooks.id = pages.notebookId
+            WHERE pages.id = :pageId AND notebooks.id = :notebookId AND notebooks.trashedAt IS NULL)""",
+    )
+    suspend fun isActivePage(notebookId: String, pageId: String): Boolean
+
+    // One row per page. A chapter title leads to the first page of that chapter.
+    @Query(
+        """
+        SELECT notebooks.id AS notebookId, notebooks.title AS notebookTitle,
+            notebooks.coverColor AS coverColor, notebooks.favorite AS favorite,
+            pages.id AS pageId, pages.pageIndex AS pageIndex, MIN(matches.text) AS text
+        FROM (
+            SELECT id AS pageId, title AS text FROM pages WHERE title GLOB :globPattern
+            UNION ALL
+            SELECT (SELECT id FROM pages WHERE chapterId = chapters.id ORDER BY pageIndex LIMIT 1), title
+            FROM chapters WHERE title GLOB :globPattern
+            UNION ALL
+            SELECT pageId, text FROM blocks WHERE text GLOB :globPattern
+            UNION ALL
+            SELECT pageId, text FROM elements
+            WHERE (kind != 'IMAGE' OR :includeImageOcr) AND text GLOB :globPattern
+            UNION ALL
+            SELECT pageId, expression FROM elements WHERE expression GLOB :globPattern
+            UNION ALL
+            SELECT pageId, resultText FROM elements WHERE resultText GLOB :globPattern
+        ) AS matches
+        INNER JOIN pages ON pages.id = matches.pageId
+        INNER JOIN notebooks ON notebooks.id = pages.notebookId
+        WHERE notebooks.trashedAt IS NULL AND (NOT :favoritesOnly OR notebooks.favorite = 1)
+        GROUP BY pages.id
+        ORDER BY notebooks.updatedAt DESC, notebooks.id, pages.pageIndex
+        LIMIT :limit
+        """,
+    )
+    fun observeLibraryText(
+        globPattern: String,
+        limit: Int,
+        includeImageOcr: Boolean,
+        favoritesOnly: Boolean,
+    ): Flow<List<LibraryTextMatch>>
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import com.majkeylab.seliadocs.R
 import com.majkeylab.seliadocs.settings.AppSettings
+import com.majkeylab.seliadocs.settings.withPen
 
 internal val HIGHLIGHTER_COLORS = listOf(
     Triple("yellow", R.string.brush_color_yellow, 0x66FFD54F),
@@ -71,6 +72,7 @@ internal fun WritingShortcuts(
     onFocus: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSelectTool: (EditorTool) -> Unit,
 ) {
     val dual = state.notebook?.fingerDrawing == true
     val useInk = state.tool == EditorTool.PEN || state.tool == EditorTool.PENCIL || state.tool == EditorTool.HIGHLIGHTER
@@ -99,6 +101,13 @@ internal fun WritingShortcuts(
                     style = MaterialTheme.typography.labelLarge, color = scheme.primary)
             }
             VerticalDivider(Modifier.height(20.dp))
+            if (settings.savedPens.isNotEmpty()) {
+                SavedPenButtons(state.tool, settings, enabled) { pen ->
+                    if (state.tool != pen.tool.editorTool) onSelectTool(pen.tool.editorTool)
+                    onUpdate { it.withPen(pen) }
+                }
+                VerticalDivider(Modifier.height(20.dp))
+            }
             if (useInk) {
                 val highlighter = state.tool == EditorTool.HIGHLIGHTER
                 val active = if (highlighter) settings.highlighterColorArgb else settings.penColorArgb

@@ -43,7 +43,7 @@ internal fun NotebookPreview(
     coverPattern: CoverPattern,
     paper: PaperTemplate,
     orientation: PageOrientation,
-    title: String,
+    title: String?,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -76,7 +76,7 @@ internal fun NotebookPreview(
                             .width(if (compact) 28.dp else 42.dp)
                             .height(if (compact) 14.dp else 20.dp),
                 ) {}
-                Surface(
+                if (title != null) Surface(
                     color = Color(0xFFFDFBF7),
                     shape = RoundedCornerShape(4.dp),
                     modifier =
