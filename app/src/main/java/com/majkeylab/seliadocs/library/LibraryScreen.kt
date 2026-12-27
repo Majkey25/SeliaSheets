@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -196,6 +197,7 @@ internal fun LibraryScreen(
                     onQueryChange = { viewModel.setQuery(it); gridState.requestScrollToItem(0) },
                     onTrashChange = { viewModel.setTrash(it); gridState.requestScrollToItem(0) },
                     onPdfSearch = viewModel::togglePdfSearch,
+                    onEnableRecognition = { onUpdateSettings { it.copy(imageOcr = true) } },
                     onCreate = { starterTemplate = null; createOpen = true },
                     onSettings = onSettings,
                     favorites = favorites,
@@ -341,6 +343,7 @@ private fun LibraryTopBar(
     onQueryChange: (String) -> Unit,
     onTrashChange: (Boolean) -> Unit,
     onPdfSearch: () -> Unit,
+    onEnableRecognition: () -> Unit,
     onCreate: () -> Unit,
     onSettings: () -> Unit,
     favorites: Boolean,
@@ -391,7 +394,12 @@ private fun LibraryTopBar(
                             stringResource(R.string.search_pages_minimum, PAGE_SEARCH_MIN_LENGTH)
                         state.query.trim().length > SEARCH_QUERY_MAX_LENGTH ->
                             stringResource(R.string.search_pages_maximum, SEARCH_QUERY_MAX_LENGTH)
-                        state.pdf.present -> stringResource(R.string.search_pages_pdf_scope)
+                        state.pdf.limited && !state.pdf.present -> stringResource(R.string.search_no_images)
+                        state.pdf.present -> stringResource(when (state.pdf.mode) {
+                            PdfSearchMode.NEEDS_RECOGNITION -> R.string.pdf_search_needs_recognition
+                            PdfSearchMode.TEXT_ONLY -> R.string.pdf_search_text_only
+                            PdfSearchMode.TEXT_AND_SCANS -> R.string.search_pages_pdf_scope
+                        })
                         else -> stringResource(R.string.search_pages_scope)
                     }
                     Text(hint)
@@ -400,7 +408,9 @@ private fun LibraryTopBar(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("library-search"),
         )
-        if (state.pdf.present) PdfSearchControl(state.pdf, onPdfSearch)
+        if (state.pdf.present || state.pdf.limited || state.pdf.failed) {
+            PdfSearchControl(state.pdf, onPdfSearch, onEnableRecognition)
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -488,6 +498,7 @@ private fun StarterShelf(modifier: Modifier, onChoose: (NotebookTemplate) -> Uni
 private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Modifier = Modifier) {
     val titlesOnly = state.trash || state.query.trim().length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH
     val title = when {
+        state.pdf.limited -> R.string.no_matching_searchable_text
         state.query.isNotBlank() -> if (titlesOnly) R.string.no_matching_notebooks else R.string.no_matching_pages
         state.trash -> R.string.trash_empty
         favorites -> R.string.no_favorites
@@ -538,23 +549,49 @@ private fun notebookDetails(notebook: NotebookEntity, pageCount: Int?): String {
 }
 
 @Composable
-private fun PdfSearchControl(pdf: PdfSearch, onSearch: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (pdf.needsOcr) {
-            Text(stringResource(R.string.search_pdf_requires_ocr), style = MaterialTheme.typography.bodySmall)
-            return
-        }
-        if (pdf.pending || pdf.more || pdf.failed) {
+private fun PdfSearchControl(pdf: PdfSearch, onSearch: () -> Unit, onEnableRecognition: () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (pdf.failed || pdf.pending || (pdf.more && pdf.mode != PdfSearchMode.NEEDS_RECOGNITION)) {
             TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp).testTag("library-pdf-search")) {
                 Text(when {
                     pdf.pending -> stringResource(R.string.search_pdf_stop, pdf.checked)
                     pdf.failed && !pdf.more -> stringResource(R.string.retry)
                     pdf.checked > 0 -> stringResource(R.string.search_pdf_next, pdf.checked)
+                    pdf.mode == PdfSearchMode.TEXT_ONLY -> stringResource(R.string.pdf_search_embedded)
                     else -> stringResource(R.string.search_pdf_start)
                 })
             }
         } else if (pdf.checked > 0) {
             Text(stringResource(R.string.search_pdf_done, pdf.checked, pdf.hits.size), style = MaterialTheme.typography.bodySmall)
+        }
+        if (pdf.limited && !pdf.pending) {
+            var confirm by remember(pdf.term) { mutableStateOf(false) }
+            TextButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.pdf_search_setup))
+            }
+            if (confirm) {
+                AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text(stringResource(R.string.pdf_enable_recognition_title)) },
+                    text = {
+                        Text(
+                            stringResource(R.string.pdf_enable_recognition_body),
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { confirm = false; onEnableRecognition() }) {
+                            Text(stringResource(R.string.pdf_enable_recognition))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) }
+                    },
+                )
+            }
         }
         if (pdf.failed) Text(
             stringResource(R.string.search_pdf_incomplete),

@@ -28,6 +28,15 @@
     <string name="search_pages_maximum">Shorten the search to %1$d characters to include pages.</string>
     <string name="search_pages_scope">Shelf search skips handwriting and PDF text.</string>
     <string name="search_pages_pdf_scope">Handwriting is excluded. PDF search runs on this device.</string>
+    <string name="pdf_search_needs_recognition">PDFs and images need text recognition. Handwriting is excluded.</string>
+    <string name="search_no_images">Image text and handwriting are excluded.</string>
+    <string name="pdf_search_text_only">Images, scanned pages and handwriting are excluded.</string>
+    <string name="pdf_search_embedded">Search PDF text</string>
+    <string name="pdf_search_setup">Set up image search</string>
+    <string name="pdf_enable_recognition_title">Turn on image search?</string>
+    <string name="pdf_enable_recognition_body">New images are read on this device. For an older image, select it and tap Recognize text. PDFs are searched on request. Google ML Kit may send usage and diagnostic data. Turn off image search in Settings under Drawing.</string>
+    <string name="pdf_enable_recognition">Turn on</string>
+    <string name="no_matching_searchable_text">No matches in searchable text</string>
     <string name="search_pdf_start">Search inside PDFs</string>
     <string name="search_pdf_stop">Stop PDF search · %1$d checked</string>
     <string name="search_pdf_next">Search more PDF pages · %1$d checked</string>

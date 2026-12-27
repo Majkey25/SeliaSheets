@@ -137,6 +137,13 @@ class NotebookNavigationFlowTest {
         rule.onNodeWithText("Shelf search skips handwriting and PDF text.").assertIsDisplayed()
         waitUntilShown { rule.onNodeWithTag("library-page-match") }
         capturePage("search")
+        runBlocking { settings.update { it.copy(imageOcr = false) } }
+        waitUntilShown { rule.onNodeWithText("Image text and handwriting are excluded.") }
+        rule.onNodeWithText("Set up image search").assertIsDisplayed()
+        rule.onNodeWithTag("library-pdf-search").assertDoesNotExist()
+        runBlocking { settings.update { it.copy(imageOcr = true) } }
+        waitUntilShown { rule.onNodeWithText("Shelf search skips handwriting and PDF text.") }
+        waitUntilShown { rule.onNodeWithTag("library-page-match") }
         rule.onNodeWithTag("library-page-match")
             .assertTextContains(title)
             .assertTextContains("Page 2")
@@ -172,15 +179,31 @@ class NotebookNavigationFlowTest {
             }
             rule.onNodeWithTag("library-search").performTextReplacement("Alpha Beta")
             val empty = rule.onNodeWithText(rule.activity.getString(R.string.no_matching_pages))
-            if (android.os.Build.VERSION.SDK_INT < 35) {
-                runBlocking { settings.update { it.copy(imageOcr = false) } }
-                waitUntilShown { rule.onNodeWithText(rule.activity.getString(R.string.search_pdf_requires_ocr)) }
-                empty.assertDoesNotExist()
-                capturePage("pdf-disabled")
-                runBlocking { settings.update { it.copy(imageOcr = true) } }
-            }
+            runBlocking { settings.update { it.copy(imageOcr = false) } }
             val button = rule.onNodeWithTag("library-pdf-search")
-            waitUntilShown { button }
+            val setup = rule.onNodeWithText("Set up image search")
+            waitUntilShown { setup }
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                button.assertDoesNotExist()
+            } else {
+                button.assertTextContains("Search PDF text")
+                rule.onNodeWithText("Images, scanned pages and handwriting are excluded.").assertIsDisplayed()
+                rule.onNodeWithText("No matches in searchable text").assertDoesNotExist()
+                button.performClick()
+                waitUntilShown { rule.onNodeWithTag("library-page-match") }
+            }
+            empty.assertDoesNotExist()
+            capturePage("pdf-disabled")
+            setup.performClick()
+            rule.onNodeWithText("Cancel").performClick()
+            assertEquals(false, runBlocking { settings.settings.first().imageOcr })
+            setup.performClick()
+            capturePage("pdf-prompt")
+            rule.onNodeWithText("Turn on").performClick()
+            waitUntilShown { rule.onNodeWithText("Search inside PDFs") }
+            assertTrue(runBlocking { settings.settings.first().imageOcr })
+            rule.onNodeWithTag("library-search").assertTextContains("Alpha Beta")
+            setup.assertDoesNotExist()
             rule.onNodeWithTag("library-page-match").assertDoesNotExist()
             empty.assertDoesNotExist()
             capturePage("pdf-start")

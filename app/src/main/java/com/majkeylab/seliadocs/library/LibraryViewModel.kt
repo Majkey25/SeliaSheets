@@ -65,16 +65,20 @@ internal data class LibraryPageMatch(
 
 internal const val PDF_BATCH = 20
 
+internal enum class PdfSearchMode { NEEDS_RECOGNITION, TEXT_ONLY, TEXT_AND_SCANS }
+
 internal data class PdfSearch(
     val term: String = "",
     val present: Boolean = false,
-    val needsOcr: Boolean = false,
+    val mode: PdfSearchMode = PdfSearchMode.TEXT_AND_SCANS,
     val checked: Int = 0,
     val pending: Boolean = false,
     val more: Boolean = false,
     val failed: Boolean = false,
     val hits: List<LibraryPageMatch> = emptyList(),
-)
+) {
+    val limited: Boolean get() = term.isNotEmpty() && mode != PdfSearchMode.TEXT_AND_SCANS
+}
 
 private data class SearchOptions(val images: Boolean, val favoritesOnly: Boolean, val limit: Int = LIBRARY_SEARCH_LIMIT)
 
@@ -170,14 +174,18 @@ internal class LibraryViewModel(
         (if (inTrash) "" else value.trim()) to options.copy(limit = LIBRARY_SEARCH_LIMIT)
     }.distinctUntilChanged().flatMapLatest { (term, options) ->
         if (term.length !in PAGE_SEARCH_MIN_LENGTH..SEARCH_QUERY_MAX_LENGTH) return@flatMapLatest flowOf(PdfSearch())
+        val mode = when {
+            options.images -> PdfSearchMode.TEXT_AND_SCANS
+            Build.VERSION.SDK_INT >= 35 -> PdfSearchMode.TEXT_ONLY
+            else -> PdfSearchMode.NEEDS_RECOGNITION
+        }
         pdfBatch.flatMapLatest { batch ->
             val limit = batch.limit
             val cache = batch.matches
             repository.observeLibraryPdfPages(options.favoritesOnly, limit + 1).distinctUntilChanged()
                 .transformLatest { pages ->
-                    val disabled = Build.VERSION.SDK_INT < 35 && !options.images
-                    val status = PdfSearch(term, present = pages.isNotEmpty(), needsOcr = disabled, more = pages.size > limit)
-                    if (limit == 0 || disabled || pages.isEmpty()) {
+                    val status = PdfSearch(term, present = pages.isNotEmpty(), mode = mode, more = pages.size > limit)
+                    if (limit == 0 || mode == PdfSearchMode.NEEDS_RECOGNITION || pages.isEmpty()) {
                         emit(status)
                         return@transformLatest
                     }
@@ -212,7 +220,7 @@ internal class LibraryViewModel(
                     emit(status.copy(checked = count, failed = failed, hits = hits))
                 }.catch { failure ->
                     if (failure !is Exception || failure is CancellationException) throw failure
-                    emit(PdfSearch(term, present = true, failed = true))
+                    emit(PdfSearch(term, mode = mode, failed = true))
                 }
         }
     }.flowOn(Dispatchers.IO)
@@ -264,7 +272,13 @@ internal class LibraryViewModel(
 
     fun togglePdfSearch() {
         val pdf = state.value.pdf
-        if (!pdf.present || pdf.needsOcr || trash.value || pdf.term != query.value.trim()) return
+        if (trash.value || pdf.term != query.value.trim()) return
+        if (!pdf.present) {
+            // Retry listing the pages without starting a search or changing recognition.
+            if (pdf.failed) pdfBatch.value = PdfBatch()
+            return
+        }
+        if (pdf.mode == PdfSearchMode.NEEDS_RECOGNITION) return
         val current = pdfBatch.value
         val limit = when {
             pdf.pending -> pdf.checked
