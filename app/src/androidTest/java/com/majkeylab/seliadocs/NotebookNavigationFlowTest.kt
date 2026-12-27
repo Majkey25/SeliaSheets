@@ -174,6 +174,8 @@ class NotebookNavigationFlowTest {
             val button = rule.onNodeWithTag("library-pdf-search")
             waitUntilShown { button }
             rule.onNodeWithTag("library-page-match").assertDoesNotExist()
+            val empty = rule.onNodeWithText(rule.activity.getString(R.string.no_matching_pages))
+            empty.assertDoesNotExist()
             capturePage("pdf-start")
             // Simulate a temporarily unavailable asset, then retry the same query.
             val unavailable = File(file.parentFile, file.name + ".pending")
@@ -184,6 +186,7 @@ class NotebookNavigationFlowTest {
             } finally {
                 check(unavailable.renameTo(file))
             }
+            empty.assertDoesNotExist()
             capturePage("pdf-retry")
             button.performClick()
             val hit = rule.onNodeWithTag("library-page-match")

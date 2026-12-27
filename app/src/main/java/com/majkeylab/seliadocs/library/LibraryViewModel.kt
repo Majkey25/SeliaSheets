@@ -205,10 +205,10 @@ internal class LibraryViewModel(
                         }
                     }
                     emit(status.copy(checked = count, failed = failed, hits = hits))
+                }.catch { failure ->
+                    if (failure !is Exception || failure is CancellationException) throw failure
+                    emit(PdfSearch(term, present = true, failed = true))
                 }
-        }.catch { failure ->
-            if (failure !is Exception || failure is CancellationException) throw failure
-            emit(PdfSearch(term, present = true, failed = true))
         }
     }.flowOn(Dispatchers.IO)
 

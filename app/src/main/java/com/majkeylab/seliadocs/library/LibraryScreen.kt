@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -233,7 +235,10 @@ internal fun LibraryScreen(
                             starterTemplate = it
                             createOpen = true
                         }
-                    } else if (state.loaded && !state.searchingPages && !state.pdf.pending && !state.pageSearchFailed) {
+                    } else if (
+                        state.loaded && !state.searchingPages && !state.pageSearchFailed &&
+                        !state.pdf.pending && !state.pdf.failed && (!state.pdf.more || state.pdf.needsOcr)
+                    ) {
                         EmptyLibrary(state, favorites, modifier = Modifier.align(Alignment.Center))
                     }
                 } else {
@@ -489,7 +494,7 @@ private fun EmptyLibrary(state: LibraryUiState, favorites: Boolean, modifier: Mo
         else -> R.string.no_notebooks_hint
     }
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
