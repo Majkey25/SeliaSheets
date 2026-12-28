@@ -14,16 +14,36 @@ on:
 permissions:
   contents: read
 
+# New commits supersede checks on the same PR. Keep main, dispatch and reruns independent.
+concurrency:
+  group: android-ci-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Identify web-only changes
+        id: changes
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the merge result with the event base. Fall back to Android for older or missing bases.
+          if [[ -n "$BASE" && "$BASE" == "$(git rev-parse --quiet --verify HEAD^1)" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':!web/**' ':!site/**' ':!.github/workflows/pages.yml' &&
+             [[ -n "$(git diff --name-only "$BASE" HEAD)" ]]; then
+            echo "web_only=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
       - name: Verify presentation renderer
+        if: steps.changes.outputs.web_only != 'true'
         working-directory: tools/presentation
         run: |
           npm ci --ignore-scripts
@@ -31,28 +51,41 @@ jobs:
           npm run build
           git diff --exit-code -- ../../app/src/main/assets/presentation/renderer.js ../../app/src/main/assets/presentation/NOTICE.txt
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.changes.outputs.web_only != 'true'
         with:
           distribution: temurin
           java-version: "17"
           problem-matcher: true
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: steps.changes.outputs.web_only != 'true'
         with:
           packages: platform-tools
       - name: Install Android platforms
+        if: steps.changes.outputs.web_only != 'true'
         run: sdkmanager "platforms;android-29" "platforms;android-37.0"
       - name: Install Blood and the Android NDK
         run: bash tools/setup-blood.sh
       - name: Verify the handwriting kernel
+        if: steps.changes.outputs.web_only != 'true'
         working-directory: blood
         run: blood test --engine vm
       - name: Verify the web eraser
         run: bash tools/test-web-eraser.sh
+      - name: Check the policy pages and web notebook
+        if: steps.changes.outputs.web_only == 'true'
+        run: |
+          python3 .github/scripts/test_site.py
+          npm ci --prefix web --ignore-scripts --omit=optional --no-audit
+          node --test web/*.test.mjs
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: steps.changes.outputs.web_only != 'true'
       - name: Verify
+        if: steps.changes.outputs.web_only != 'true'
         run: |
           ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --console=plain
           ./gradlew assembleRelease bundleRelease -PdistributionChannel=play --console=plain
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.changes.outputs.web_only != 'true'
         with:
           name: PenJot-ci-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
