@@ -3,12 +3,19 @@ export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
 export const MAX_POINTS = 450000;
 export const encodedSize = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
-// Keep edits exportable without serializing every page on each pointer-up.
-export function backupBudget(library) {
-  let bytes=encodedSize(library), points=0;
+function pointCount(library) {
+  let points=0;
   for(const book of library.books)for(const page of book.pages){
     for(const stroke of page.strokes)points+=stroke.points.length;
   }
+  return points;
+}
+
+// Keep edits exportable without serializing every page on each pointer-up.
+export function backupBudget(library) {
+  return budgetFor(encodedSize(library),pointCount(library));
+}
+function budgetFor(bytes,points) {
   return (addedBytes,addedPoints=0)=>{
     if(addedBytes>0 && bytes+addedBytes>MAX_BACKUP_BYTES)return false;
     if(addedPoints>0 && points+addedPoints>MAX_POINTS)return false;
@@ -57,6 +64,11 @@ export function makeBackup(data) {
   if (blob.size > MAX_BACKUP_BYTES) throw new Error("The library is too large for this backup format.");
   return blob;
 }
+export function importBudget(library) {
+  const bytes=encodedSize(validate(library));
+  if(bytes>MAX_BACKUP_BYTES)throw new Error("The library is too large for this backup format.");
+  return budgetFor(bytes,pointCount(library));
+}
 export function makeNotebookBackup(library, bookId) {
   const book=library.books.find(item=>item.id===bookId);
   if(!book) throw new Error("Select a notebook to back up.");
@@ -74,20 +86,20 @@ export function appendBackup(local, imported) {
   }
   const merged = {...local,books:[...local.books,...copy.books]};
   // A fresh installation always has a starter page. Do not count it against a full backup.
-  if(merged.books.length>200 || encodedSize(merged)>MAX_BACKUP_BYTES){
+  const bytes=merged.books.length>200 ? Infinity : encodedSize(merged);
+  if(bytes>MAX_BACKUP_BYTES){
     const [book]=local.books, [page]=book.pages;
     if(local.books.length===1 && book.title==="My notebook" && book.pages.length===1 &&
        page.title==="Page 1" && !page.text && page.pattern==="ruled" && !page.pdfImage && !page.strokes.length){
-      makeBackup(copy);
-      return copy;
+      return {library:copy,budget:importBudget(copy)};
     }
     throw new Error("Not enough space to add this backup. Export your current notebooks before freeing space.");
   }
-  let points=0;
-  for(const book of merged.books)for(const page of book.pages)for(const stroke of page.strokes)points+=stroke.points.length;
+  const points=pointCount(merged);
   if(points>MAX_POINTS)throw new Error("The combined notebooks exceed the ink limit. Back up your work before freeing space.");
-  makeBackup(merged);
-  return merged;
+  // The byte limit was checked above. Keep full validation without building a download.
+  validate(merged);
+  return {library:merged,budget:budgetFor(bytes,points)};
 }
 export function drawStroke(ctx,{color,points,scale=1,marker=false}) {
   ctx.strokeStyle=color;
