@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,intersectsStroke,backupBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
+import {createBook,createLibrary,createPage,validate,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,intersectsStroke,backupBudget,importBudget,encodedSize,MAX_POINTS,MAX_BACKUP_BYTES} from "./model.mjs";
 
 test("ink compaction retains taps, pressure transitions, corners and reversals",()=>{
   const points=[[0,0,.4],[1,0,.5],[2,0,.4],[1,0,.4],[1,2,.4]];
@@ -27,7 +27,7 @@ test("an editable copy includes only the selected book, even when titles match",
   library.books.push(second);
   const copy=await readBackup(makeNotebookBackup(library,second.id));
   assert.deepEqual(copy.books,[second]);
-  const restored=appendBackup(library,copy);
+  const {library:restored}=appendBackup(library,copy);
   assert.equal(restored.books.length,3);
   assert.notEqual(restored.books.at(-1).id,second.id);
   assert.equal(library.books.length,2);
@@ -50,6 +50,37 @@ test("the last valid backup survives a failed addition and erasing releases capa
   assert.ok(!reserve(12,2));
   assert.ok(reserve(12,1));
   assert.equal(encodedSize("ø"),4);
+});
+
+test("import budgets measure the library once and include existing Unicode, PDF and ink",t=>{
+  const base=createLibrary(), imported=createLibrary();
+  base.books[0].pages[0].text="Příloha ✏️";
+  const page=imported.books[0].pages[0];
+  page.pdfImage="data:image/jpeg;base64,/9j/AA==";
+  page.strokes.push({color:"#123456",points:[[5,9,.5],[6,10,.5]]});
+  const stringify=JSON.stringify;
+  let serializations=0;
+  t.mock.method(JSON,"stringify",value=>{
+    if(value?.format==="seliasheets-web")serializations++;
+    return stringify(value);
+  });
+  const {library,budget}=appendBackup(base,imported);
+  assert.equal(serializations,1);
+  const pdfBudget=importBudget(library);
+  assert.equal(serializations,2);
+  const remaining=MAX_BACKUP_BYTES-makeBackup(library).size;
+  for(const reserve of [budget,pdfBudget]){
+    assert.ok(reserve(remaining,MAX_POINTS-2));
+    assert.ok(!reserve(1));
+    assert.ok(!reserve(0,1));
+  }
+});
+
+test("imports still validate the complete library before accepting edits",()=>{
+  const base=createLibrary(), imported=createLibrary();
+  base.books[0].pages[0].id=base.books[0].id;
+  assert.throws(()=>importBudget(base),/damaged/);
+  assert.throws(()=>appendBackup(base,imported),/damaged/);
 });
 
 test("wide translucent ink survives backup and rejects unsupported brush values",async()=>{
@@ -94,7 +125,7 @@ test("out of range ink and duplicate IDs are rejected",()=>{
 });
 test("merge copies notebook and page IDs without mutating either input",()=>{
   const base=createLibrary(),copy=structuredClone(base);
-  const a=appendBackup(base,copy);
+  const {library:a}=appendBackup(base,copy);
   assert.deepEqual(base,copy);assert.equal(a.books.length,2);
   assert.notEqual(a.books[0].id,a.books[1].id);assert.notEqual(a.books[0].pages[0].id,a.books[1].pages[0].id);
 });
@@ -104,8 +135,10 @@ test("a full archive can replace only an empty starter when it would not fit",as
   source.books=Array.from({length:200},(_,i)=>createBook("Notes "+i));
   source.books.at(-1).pages[0].text="Last page";
   const archive=await readBackup(makeBackup(source));
-  const restored=appendBackup(createLibrary(),archive);
+  const {library:restored,budget}=appendBackup(createLibrary(),archive);
   assert.equal(restored.books.length,200);
+  assert.ok(budget(MAX_BACKUP_BYTES-encodedSize(restored)));
+  assert.ok(!budget(1));
   assert.equal(restored.books.at(-1).pages[0].text,"Last page");
   assert.notEqual(restored.books[0].id,archive.books[0].id);
   for(const field of [{text:"Notes"},{title:"Updated"},{pattern:"grid"},{pdfImage:"data:image/jpeg;base64,AA=="},{strokes:[{color:"#123456",points:[[5,9,.5]]}]}]){
@@ -116,7 +149,7 @@ test("a full archive can replace only an empty starter when it would not fit",as
     assert.deepEqual(existing,before);
   }
   archive.books.pop();
-  assert.equal(appendBackup(createLibrary(),archive).books.length,200);
+  assert.equal(appendBackup(createLibrary(),archive).library.books.length,200);
 });
 
 test("existing backups and raster PDF pages remain editable across restore", async()=>{

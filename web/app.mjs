@@ -1,5 +1,5 @@
 import "./icons.mjs";
-import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,backupBudget,encodedSize} from "./model.mjs";
+import {PAGE_WIDTH,PAGE_HEIGHT,createBook,createPage,createLibrary,makeBackup,makeNotebookBackup,readBackup,appendBackup,drawStroke,compactInk,backupBudget,importBudget,encodedSize} from "./model.mjs";
 import {loadEraser,startEraser} from "./eraser.mjs";
 let eraserKernel;
 loadEraser().then(kernel=>{eraserKernel=kernel;});
@@ -502,8 +502,8 @@ $("pdfFile").onchange=async event=>{
     if(book.pages.length+pages.length>300)throw new Error("This notebook already has too many pages.");
     finishInk();
     const original=book.pages.length;book.pages.push(...pages);
-    try{makeBackup(library);}catch(e){book.pages.splice(original);throw e;}
-    budget=backupBudget(library);pick(book,pages[0]);changed();
+    try{budget=importBudget(library);}catch(e){book.pages.splice(original);throw e;}
+    pick(book,pages[0]);changed();
   }catch(e){status(e.message || "Could not import PDF.",true);}
   finally{setImporting(false);}
 };
@@ -518,7 +518,7 @@ $("backupFile").onchange=async e=>{
     if(storageBlocked)throw new Error("Cannot import while saving is unavailable.");
     finishInk();
     const merged=appendBackup(library,imported);
-    library=merged;budget=backupBudget(library);pick(merged.books.at(-1));changed();
+    library=merged.library;budget=merged.budget;pick(library.books.at(-1));changed();
   }catch(e){status(e.message,true);}
   finally{setImporting(false);}
 };
