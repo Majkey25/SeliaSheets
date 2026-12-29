@@ -130,7 +130,7 @@ dependencies {
     implementation("androidx.ink:ink-rendering:$inkVersion")
     implementation("androidx.ink:ink-storage:$inkVersion")
     implementation("androidx.ink:ink-strokes:$inkVersion")
-    implementation("androidx.input:input-motionprediction:1.0.0")
+    implementation("androidx.input:input-motionprediction:1.0.1")
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.squareup.okhttp3:okhttp:5.5.1") {
