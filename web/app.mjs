@@ -179,22 +179,36 @@ function renderNav(container,items,selected,action){
     button.addEventListener("click",()=>action(item));return button;
   }));
 }
-function search(){
+let lastSearch;
+function search(textOnly=false){
   const q=$("find").value.trim().toLocaleLowerCase();
   $("results").hidden=!q;$("catalog").hidden=!!q;
-  if(!q)return;
-  const hits=[];
-  for(const book of library.books){
-    for(const [index,page] of book.pages.entries()){
-      if([book.title,page.title,page.text].some(t=>t.toLocaleLowerCase().includes(q))){
-        hits.push({book,page,id:page.id,number:index+1,title:book.title+"\n"+(page.title||"Untitled page")});
+  if(!q){lastSearch=undefined;return;}
+  const matches=(book,page)=>[book.title,page.title,page.text].some(t=>t.toLocaleLowerCase().includes(q));
+  const selected=activePage();
+  if(textOnly && lastSearch?.q===q && lastSearch.current.page===selected){
+    const {hits,current,at}=lastSearch;
+    const found=matches(current.book,selected),listed=hits[at]===current;
+    if(found===listed)return;
+    if(found)hits.splice(at,0,current);else hits.splice(at,1);
+  }else{
+    const hits=[];
+    for(const book of library.books){
+      for(const [index,page] of book.pages.entries()){
+        const found=matches(book,page);
+        if(!found && page!==selected)continue;
+        const hit={book,page,id:page.id,number:index+1,title:book.title+"\n"+(page.title||"Untitled page")};
+        // Only a text edit can reuse this position. Navigation and structural changes run a full search.
+        if(page===selected)lastSearch={q,hits,current:hit,at:hits.length};
+        if(found)hits.push(hit);
       }
     }
   }
-  renderNav("results",hits,activePage().id,hit=>pick(hit.book,hit.page));
+  const {hits}=lastSearch;
+  renderNav("results",hits,selected.id,hit=>pick(hit.book,hit.page));
   if(!hits.length)$("results").textContent="No matching notes";
 }
-$("find").oninput=search;
+$("find").oninput=()=>search();
 function paint(){
   ctx.clearRect(0,0,PAGE_WIDTH,PAGE_HEIGHT);
   for(const s of activePage().strokes)drawStroke(ctx,s);
@@ -405,7 +419,7 @@ $("pageTitle").oninput=e=>{
   renderNav("pages",activeBook().pages,activePage().id,p=>pick(activeBook(),p));search();
 };
 $("pageText").maxLength=150000;
-$("pageText").oninput=e=>{if(updateField(e.target,"text")&&$("find").value)search();};
+$("pageText").oninput=e=>{if(updateField(e.target,"text")&&$("find").value)search(true);};
 $("newBook").onsubmit=e=>{
   e.preventDefault();const title=$("bookName").value.trim();
   if(!title)return;
